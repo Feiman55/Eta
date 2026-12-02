@@ -1,5 +1,9 @@
 name: Local Release APK
 
+# [Eta-Fork] 让 Actions 列表直接显示本次提交说明（push 触发取 commit message 首行；
+# 手动触发回退为分支 + 短 SHA），避免每次都只看到 "Local Release APK"。
+run-name: ${{ github.event.head_commit.message || format('手动构建 {0} @ {1}', github.ref_name, github.sha) }}
+
 # 仅构建签名 Release APK，跳过 lint/单测，用于自编译分发。
 # 与上游 android-release.yml 独立，新增文件不影响同步。
 on:
@@ -45,6 +49,28 @@ jobs:
             exit 1
           fi
           printf '%s' "$ETA_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/eta-release.jks"
+
+      # [Eta-Fork] 语音唤醒依赖：二进制不入库，构建时下载
+      - name: 下载语音唤醒依赖
+        run: |
+          set -euo pipefail
+          mkdir -p app/libs
+          curl -fsSL --retry 3 -o app/libs/sherpa-onnx.aar \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar
+          ls -lh app/libs/sherpa-onnx.aar
+
+          # [Eta-Fork] 唤醒模型改为应用内按需下载，不再随 APK 打包
+
+      # [Eta-Fork] 在 run 页面顶部展示本次构建对应的改动说明
+      - name: 记录本次改动
+        run: |
+          {
+            echo "### 本次构建对应提交"
+            echo ""
+            echo '```'
+            git log -1 --pretty=format:'%h%n%an <%ae>%n%n%s%n%n%b'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: 构建 Release APK
         env:
