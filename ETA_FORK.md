@@ -2,7 +2,7 @@
 
 > 本文件由 Agent 基于仓库**实际状态**勘察生成（非凭记忆），用于上下文丢失、换设备或长期维护时快速定位每处定制。
 >
-> 生成时快照：分支 `local/voice-tile`，领先上游 11 个提交、40 个差异文件、落后 0 个。
+> 生成时快照：分支 `local/voice-tile`，领先上游 11 个提交、41 个差异文件、落后 0 个。
 
 ---
 
@@ -49,22 +49,38 @@
 - 修改：`agent/voice/ui/EtaVoicePanel.kt`（2 处引用）
 - 抛弃：删 `EtaVoiceForkTuning.kt` + 还原 `EtaVoicePanel` 两行
 
-### 4. 语音入口任务关闭浮窗后转后台（来自 mikudream）
+### 4. 关闭浮窗后任务继续在后台执行（来自 mikudream）
 
-- 提交：`804286bd`（原作者保留）
+**用户可见行为**：语音入口发起一个耗时任务后，关闭浮窗 / 退回桌面 / 切到别的应用 / 重开入口，
+**任务不会被中止**，继续在 Runtime 后台跑完，进度与结果保留；只有浮窗里显式点「停止」才取消。
+
+**机制**（`AssistantRunBackgroundPolicy`）：浮窗只是任务的前台窗口，不是宿主。
+`RunOwnership` 有 `RETAINED`（浮窗持有，可展示进度、可取消）与 `HANDED_TO_RUNTIME`（已转交，浮窗不再跟踪、不能再取消）两种归属；
+浮窗退出时若存在进行中的任务，`ownershipOnSurfaceExit()` 返回 `HANDED_TO_RUNTIME`，
+配合 Runtime 侧 `AgentRuntimeService.onUnbind` 的"客户端断开仍继续执行"能力。
+
+- 提交：`804286bd`（原作者 mikudream 保留）
 - 新增：`agent/voice/AssistantRunBackgroundPolicy.kt` + 2 个测试
-- 修改：`EtaAssistantOverlayService.kt`、`EtaVoiceInteractionSession.kt`、`docs/VOICE.md`
+- 修改：`EtaAssistantOverlayService.kt`（`cancelCurrentRun()` 拆为 `handOverRunToRuntime()` / `releaseRunToRuntime()`）、`EtaVoiceInteractionSession.kt`（`dismissForUser()`）、`docs/VOICE.md`
 - 抛弃：`git revert 804286bd`
 
 ### 5. 浮窗关闭或锁屏时仍自动播报
 
+**用户可见行为**：任务结果返回时，即使浮窗已关闭、手机已锁屏或屏幕熄灭，**仍会朗读结果**（需设置里开启自动朗读且 TTS 可用）。
+原上游行为要求"浮窗可见 + 屏幕点亮"才播报。
+
+**机制**：播报条件去掉了 `handedToRuntime`、`windowView.isShown`、屏幕点亮三项限制；
+新增 `stopAfterSpeakScheduled` + `awaitSpeakThenStop()`，把 `stopSelf()` 推迟到播放状态回到空闲，
+避免停服杀掉 TTS 宿主；播放期间由 `AssistantSpeechForeground` 提升为 `mediaPlayback` 前台服务。
+
 - 提交：`847c0e4b`
-- 修改：`EtaAssistantOverlayService.kt`（`stopAfterSpeakScheduled` / `awaitSpeakThenStop`）
+- 修改：`EtaAssistantOverlayService.kt`
 - 抛弃：`git revert 847c0e4b`
 
 ### 6. 手动开关的语音唤醒（核心功能）
 
-- 提交：`6d41e2b6`（已含 MIC 音频源、熄屏点亮、锁屏持续显示等迭代）
+- 提交：`6d41e2b6`（主体：MIC 音频源、熄屏点亮、锁屏持续显示等迭代）
+- 补充提交：`14759748`（录音声明非隐私敏感，见 6.1，可单独丢弃）
 - 新增目录 `agent/wake/`（10 个文件）：
   `WakeWordService`、`WakeWordAudio`、`WakeWordActivity`、`WakeWordSettings`、`WakeWordKeywords`、`WakeWordController`、`WakeWordControlReceiver`、`WakeWordAutoStart`、`KwsEngine`、`KwsModelManager`
 - 修改：
@@ -80,9 +96,32 @@
   - 音频源：`WakeWordAudio.kt` 第 34~35 行（当前 `AudioSource.MIC`）
   - 能量门控：`WakeWordAudio.ENERGY_GATE`
   - 模型下载地址：`KwsModelManager.URL`
-- 抛弃：删 `agent/wake/` 10 个文件 + strings_eta_wake×3 + ic_wake_word.xml + 上列 6 处修改
+- 抛弃：删 `agent/wake/` 10 个文件 + strings_eta_wake×3 + ic_wake_word.xml + 上列 6 处修改；
+  提交层面 `git revert 14759748 6d41e2b6` 即可整体摘除（只 revert 一笔也行，6.1 是独立提交）
+
+#### 6.1 唤醒录音声明非隐私敏感（与高德小德共存的关键）
+
+**用户可见行为**：高德地图在前台、小德语音助手可用时，唤醒「瓦力」不再让两边互相打断——
+小德和瓦力都能响应。缺此声明时两者必定互相 `silenced`，只有先启动的那个能用。
+
+**机制**：系统把「隐私敏感录音」当互斥资源，任一方启动就给他方敏感录音置 `silenced`。
+`:voice` 前台服务里的 `AudioRecord` 默认被判为敏感；改用 `AudioRecord.Builder().setPrivacySensitive(false)`
+声明非敏感后，我们不再进入敏感集合，小德的录音就不会被我们掐掉。
+
+- 代码：`agent/wake/WakeWordAudio.kt` 的 `open()`；`minSdk = 34`，无需 `Build.VERSION` 判断
+- 副作用：声明与「确实采集用户语音」不符，仅限自用；麦克风绿点指示器仍会出现，不受影响
+- 保留原因：实测只有它能让高德前台时小德与瓦力同时唤醒
 
 ### 7. 单次唤醒内连续对话 + 浮层不息屏
+
+**用户可见行为**：一次唤醒后，说完一句得到回答，浮层会**自动重新开麦**等你继续说，无需手动点麦克风；
+连续 3 轮无人说话则停止续听。**会话不跨唤醒保持**——浮层关闭后下次唤醒仍是全新对话（`conversationKey` 每次随机）。
+浮层存在期间屏幕不会自动熄灭。
+
+**机制**：`maybeContinueDialogue()` 在任务成功后等待播报结束（`playback.state` 回到空闲）再 `startSpeech()`；
+`continuousEmptyRounds` 计连续空轮，`MAX_CONTINUOUS_EMPTY_ROUNDS = 3`；`dismissAndStop()` 里清零并关闭续听。
+开关通过 `EXTRA_CONTINUOUS_DIALOGUE` 传入，仅桥（语音唤醒 + 快捷开关）传 `true`，长按电源键不传。
+窗口增加 `FLAG_KEEP_SCREEN_ON`。
 
 - 提交：`47b38cd3`
 - 修改：
@@ -95,9 +134,8 @@
 
 | 提交 | 内容 | 当前状态 |
 |---|---|---|
-| `11a903cf` | 唤醒录音改为间歇模式 | 已被 `25f17537` 移除 |
-| `25f17537` | 录音声明为非隐私敏感 | 已被 `621751ae` 回退 |
-| `621751ae` | 回退隐私敏感声明 | —— |
+| 原 `11a903cf` | 唤醒录音改为间歇模式（每 20s 释放 300ms） | 已证实无效，历史重写中移除 |
+| 原 `25f17537` / `621751ae` | 非隐私敏感声明 + 其回退（两笔抵消） | 已重做为 6.1 的独立提交 |
 
 **另有 specialUse 前台类型改造曾被尝试并回退**：当前 `WakeWordService` 仍是 `foregroundServiceType="microphone"` + `FOREGROUND_SERVICE_TYPE_MICROPHONE`。
 
@@ -147,7 +185,7 @@ git push --force-with-lease origin HEAD:local/voice-tile
 | 现象 | 原因 | 是否可解 |
 |---|---|---|
 | 开启语音唤醒后小布 hotword 不弹窗 | ColorOS 检测到 `microphone` 类型 FGS 后抑制第三方/系统助手弹窗；高德用普通前台录音不受影响 | 未解决（specialUse 方案已试并回退） |
-| 高德在前台时瓦力唤不醒 | 麦克风仲裁前台优先，我们的后台 FGS 被 silenced | 系统规则，不可解 |
+| 高德在前台时与小德互相打断 | 唤醒录音默认被判隐私敏感，两边互相 `silenced` | 已解决：`setPrivacySensitive(false)`，见 6.1 |
 | 锁屏浮层靠桥 Activity 的 `showWhenLocked` 支撑 | 三方 overlay 的 `FLAG_SHOW_WHEN_LOCKED` 在 ColorOS 安全锁屏下不足 | 已用桥保持可见绕过 |
 | 锁屏下返回手势可能被 Keyguard 消费 | 系统限制 | 部分机型不可用 |
 
