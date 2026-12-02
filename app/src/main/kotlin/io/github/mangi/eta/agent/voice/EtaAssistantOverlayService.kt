@@ -114,6 +114,12 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     private var speechState by mutableStateOf(EtaSpeechState())
     private var speechSettings by mutableStateOf<SpeechSettings?>(null)
     private var speechHeld = false
+
+    /** [Eta-Fork] 连续对话：仅语音唤醒与快捷开关入口启用，浮层关闭即失效。 */
+    private var continuousDialogue = false
+
+    /** [Eta-Fork] 连续对话中连续无人说话的轮次，达到上限即停止续听。 */
+    private var continuousEmptyRounds = 0
     private val speechForeground by lazy { AssistantSpeechForeground(this) }
     private val playback by lazy {
         SpeechPlaybackController(this, scope, beforePlayback = speechForeground::playback, afterPlayback = speechForeground::stop)
@@ -127,6 +133,8 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             afterCapture = speechForeground::stop,
             onResult = { text ->
                 speechState = EtaSpeechState()
+                // [Eta-Fork] 有有效语音输入，重置连续空轮计数
+                continuousEmptyRounds = 0
                 submitPromptInternal(text, fromSpeech = true)
             },
         )
@@ -213,7 +221,11 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             AssistantSpeechForeground.ACTION_STOP -> { speechInput.cancel(); playback.stop() }
-            ACTION_SHOW -> showEntry(intent.getStringExtra(EXTRA_SCREEN_CONTEXT_ID))
+            ACTION_SHOW -> {
+                continuousDialogue = intent.getBooleanExtra(EXTRA_CONTINUOUS_DIALOGUE, false)
+                continuousEmptyRounds = 0
+                showEntry(intent.getStringExtra(EXTRA_SCREEN_CONTEXT_ID))
+            }
             ACTION_HANDOFF_READY -> finishHandoff()
             else -> Unit
         }
@@ -445,6 +457,8 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 showWhenLocked or
+                // [Eta-Fork] 浮层存在期间保持亮屏，避免续听时自动息屏
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS,
@@ -611,6 +625,10 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                 hiddenForForegroundOperation || handedToRuntime
             }
             runtimeClient.ackResult(runId)
+            // [Eta-Fork] 连续对话：任务成功且浮层仍在时，播报结束后自动重新开麦
+            if (!shouldStopAfterResult) {
+                maybeContinueDialogue(result.ok)
+            }
             if (shouldStopAfterResult) {
                 withContext(Dispatchers.Main.immediate) {
                     // [Eta-Fork] 正在播报时把收尾推迟到播放状态回到空闲之后，
@@ -874,6 +892,9 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
 
     private fun dismissAndStop() {
         if (dismissalJob?.isActive == true) return
+        // [Eta-Fork] 浮层关闭即结束连续对话，下次唤醒仍是全新会话
+        continuousDialogue = false
+        continuousEmptyRounds = 0
         entryGeneration++
         EtaAssistantScreenContexts.release(entryScreenContext?.id)
         entryScreenContext = null
@@ -895,6 +916,30 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
 
     /** [Eta-Fork] 本次结果已安排“播报结束再收尾”，用于推迟 stopSelf。 */
     private var stopAfterSpeakScheduled = false
+
+    /**
+     * [Eta-Fork] 连续对话续听：任务成功后，等播报结束再自动开麦。
+     *
+     * 只在语音唤醒 / 快捷开关入口启用（由 Intent extra 传入）；
+     * 用户不说话时识别器按静音自动结束且不会再次提交任务，循环自然终止。
+     */
+    private fun maybeContinueDialogue(runSucceeded: Boolean) {
+        if (!continuousDialogue || !runSucceeded) return
+        scope.launch(Dispatchers.Main.immediate) {
+            // 若开启了结果播报，先等播放状态回到空闲，避免开麦录到自己的 TTS
+            withTimeoutOrNull(SPEAK_WAIT_MS) {
+                playback.state.first { it.messageId == null && !it.loading }
+            }
+            if (!continuousDialogue) return@launch
+            if (windowView == null || activeRunId != null) return@launch
+            if (hiddenForForegroundOperation || handoffInProgress) return@launch
+            if (continuousEmptyRounds >= MAX_CONTINUOUS_EMPTY_ROUNDS) return@launch
+            if (speechSettings?.recognitionEnabled != true) return@launch
+            // 每轮续听先计一次“可能空轮”，用户真的说话时会在 onResult 里清零
+            continuousEmptyRounds++
+            startSpeech()
+        }
+    }
 
     /**
      * [Eta-Fork] 等待播报状态回到空闲后销毁浮窗服务。
@@ -977,6 +1022,15 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         const val ACTION_OPEN_CONVERSATION = "io.github.mangi.eta.agent.voice.OPEN_CONVERSATION"
         const val EXTRA_CONVERSATION_KEY = "io.github.mangi.eta.agent.voice.extra.CONVERSATION_KEY"
         private const val EXTRA_SCREEN_CONTEXT_ID = "assistant_screen_context_id"
+
+        /** [Eta-Fork] 启用连续对话（仅语音唤醒/快捷开关传入）。 */
+        const val EXTRA_CONTINUOUS_DIALOGUE = "io.github.mangi.eta.extra.CONTINUOUS_DIALOGUE"
+
+        /** [Eta-Fork] 续听前等待播报结束的上限。 */
+        private const val SPEAK_WAIT_MS = 60_000L
+
+        /** [Eta-Fork] 连续空轮上限：达到后停止续听。 */
+        private const val MAX_CONTINUOUS_EMPTY_ROUNDS = 3
         private const val ACTION_HANDOFF_READY = "io.github.mangi.eta.agent.voice.HANDOFF_READY"
         private const val HANDOFF_TIMEOUT_MS = 5_000L
         private const val HANDOFF_EXIT_DURATION_MS = 220L
@@ -1057,11 +1111,17 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             }
         }
 
-        fun show(context: Context, screenContextId: String?) {
+        fun show(
+            context: Context,
+            screenContextId: String?,
+            continuousDialogue: Boolean = false,
+        ) {
             context.applicationContext.startService(
                 Intent(context.applicationContext, EtaAssistantOverlayService::class.java)
                     .setAction(ACTION_SHOW)
-                    .putExtra(EXTRA_SCREEN_CONTEXT_ID, screenContextId),
+                    .putExtra(EXTRA_SCREEN_CONTEXT_ID, screenContextId)
+                    // [Eta-Fork] 仅在语音唤醒/快捷开关时为 true，长按电源键保持原行为
+                    .putExtra(EXTRA_CONTINUOUS_DIALOGUE, continuousDialogue),
             )
         }
 
