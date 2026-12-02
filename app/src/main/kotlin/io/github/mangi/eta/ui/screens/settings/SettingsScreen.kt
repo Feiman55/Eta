@@ -541,6 +541,19 @@ private fun SettingsPageContent(
                     onClick = { onNavigate(AppRoute.SpeechSettings) },
                     holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.SpeechSettings),
                 )
+                // [Eta-Fork] 语音唤醒设置入口
+                ArrowPreference(
+                    title = stringResource(R.string.wake_word_settings_title),
+                    startAction = { SettingsIcon(Icons.Rounded.Mic) },
+                    onClick = {
+                        context.startActivity(
+                            android.content.Intent(
+                                context,
+                                io.github.mangi.eta.agent.wake.WakeWordActivity::class.java,
+                            ),
+                        )
+                    },
+                )
                 LanguagePreference()
                 SwitchPref(
                     context = context,
