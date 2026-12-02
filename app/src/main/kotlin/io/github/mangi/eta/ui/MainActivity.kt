@@ -122,6 +122,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        // [Eta-Fork] 若语音唤醒开关为开且模型已安装，则在每次进入应用时恢复监听
+        io.github.mangi.eta.agent.wake.WakeWordAutoStart.ensureRunning(this)
         startedInstances.add(this)
         isInForeground = true
         AgentRuntimeService.onEtaUiVisibilityChanged()
