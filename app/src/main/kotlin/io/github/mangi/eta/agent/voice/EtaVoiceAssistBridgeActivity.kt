@@ -29,8 +29,10 @@ class EtaVoiceAssistBridgeActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // 首选 voice interaction 会话（与长按电源键一致），失败回退浮层，两者都不启动其它界面。
+        // [Eta-Fork] 桥仅被语音唤醒与快捷开关使用，两者都需要连续对话，故统一传 true；
+        // 长按电源键不经过本 Activity，行为保持原样。
         if (!EtaVoiceInteractionService.requestSession()) {
-            EtaAssistantOverlayService.show(this, null)
+            EtaAssistantOverlayService.show(this, null, continuousDialogue = true)
         }
 
         // [Eta-Fork] 语音唤醒：保持可见直到浮层关闭，避免锁屏下浮层 1 秒后被 Keyguard 挡住

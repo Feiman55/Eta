@@ -165,7 +165,8 @@ class WakeWordService : android.app.Service() {
         runCatching { startActivity(intent) }
             .onFailure {
                 AndroidAgentLogger.error("WakeWord: bridge launch failed, fallback to overlay", it)
-                runCatching { EtaAssistantOverlayService.show(this, null) }
+                // [Eta-Fork] 回退浮层时同样启用连续对话
+                runCatching { EtaAssistantOverlayService.show(this, null, continuousDialogue = true) }
             }
 
         listenOverlayClosed()
