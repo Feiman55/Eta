@@ -12,6 +12,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.media.SoundPool
 import androidx.core.app.NotificationCompat
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.voice.EtaAssistantOverlayService
@@ -44,6 +45,12 @@ class WakeWordService : android.app.Service() {
     private var audio: WakeWordAudio? = null
     private var overlayReceiver: BroadcastReceiver? = null
 
+    // [Eta-Fork] 语音唤醒确认音：仅语音唤醒路径播放，SoundPool 预加载保证命中后毫秒级出声
+    private var wakeAckPool: SoundPool? = null
+    private var wakeAckSoundId = 0
+    @Volatile
+    private var wakeAckLoaded = false
+
     @Volatile
     private var paused = false
 
@@ -52,6 +59,16 @@ class WakeWordService : android.app.Service() {
     override fun onCreate() {
         super.onCreate()
         createChannel()
+        // [Eta-Fork] 预加载唤醒确认音（"来了"），命中唤醒词后立即播放
+        wakeAckPool = SoundPool.Builder().setMaxStreams(1).build().also { pool ->
+            pool.setOnLoadCompleteListener { _, soundId, status ->
+                if (status == 0) {
+                    wakeAckSoundId = soundId
+                    wakeAckLoaded = true
+                }
+            }
+            wakeAckSoundId = pool.load(this, R.raw.wake_ack, 1)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -76,6 +93,11 @@ class WakeWordService : android.app.Service() {
         runCatching { engine?.release() }
         engine = null
         scope.cancel()
+        // [Eta-Fork] 释放确认音播放器
+        runCatching { wakeAckPool?.release() }
+        wakeAckPool = null
+        wakeAckSoundId = 0
+        wakeAckLoaded = false
         AndroidAgentLogger.info("WakeWord: service stopped")
         super.onDestroy()
     }
@@ -153,6 +175,10 @@ class WakeWordService : android.app.Service() {
     private fun onWakeWord(keyword: String) {
         paused = true
 
+        // [Eta-Fork] 播放唤醒确认音：仅在语音唤醒命中时执行；
+        // 快捷开关与长按电源键不经过 WakeWordService，因此不会发声。
+        playWakeAck()
+
         // [Eta-Fork] 熄屏时点亮屏幕 3 秒：浮层虽有 FLAG_SHOW_WHEN_LOCKED，
         // 但不会自动亮屏，不点亮则入场光效与波形都看不见。
         wakeScreenIfNeeded()
@@ -170,6 +196,15 @@ class WakeWordService : android.app.Service() {
             }
 
         listenOverlayClosed()
+    }
+
+    /** [Eta-Fork] 播放"来了"确认音。音量跟随媒体音量，失败不影响唤醒主流程。 */
+    private fun playWakeAck() {
+        val pool = wakeAckPool
+        val id = wakeAckSoundId
+        if (pool == null || id == 0 || !wakeAckLoaded) return
+        runCatching { pool.play(id, 1f, 1f, 1, 0, 1f) }
+            .onFailure { AndroidAgentLogger.warn("WakeWord: play ack failed: ${it.javaClass.simpleName}") }
     }
 
     /** [Eta-Fork] 屏幕熄灭时短暂点亮，让浮层入场光效可见。 */
