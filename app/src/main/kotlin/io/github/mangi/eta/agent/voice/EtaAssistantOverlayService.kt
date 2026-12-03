@@ -395,6 +395,8 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                     EtaVoicePanel(
                         state = uiState,
                         speech = speechState,
+                        // [Eta-Fork] 连续对话：续听开麦时复用首轮语音输入界面
+                        continuousDialogue = continuousDialogue,
                         recognitionEnabled = speechSettings?.recognitionEnabled,
                         entranceComplete = entryEntranceComplete,
                         onEntranceFinished = {
