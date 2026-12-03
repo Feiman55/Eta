@@ -30,14 +30,20 @@ internal class WakeWordAudio {
                 AudioFormat.ENCODING_PCM_16BIT,
             ).coerceAtLeast(FRAME_SAMPLES * 2 * 4)
 
-            val created = AudioRecord(
-                // [Eta-Fork] 改用 MIC：与系统小布 hotword 共存、对齐高德小德做法
-                MediaRecorder.AudioSource.MIC,
-                KwsEngine.SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                minBuffer,
-            )
+            // [Eta-Fork] 用 Builder 声明"非隐私敏感录音"：系统会把隐私敏感录音互相 silenced，
+            // 实测只有声明后，高德前台时高德小德与瓦力才能同时唤醒。
+            val created = AudioRecord.Builder()
+                .setAudioSource(MediaRecorder.AudioSource.MIC)
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(KwsEngine.SAMPLE_RATE)
+                        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                        .build(),
+                )
+                .setBufferSizeInBytes(minBuffer)
+                .setPrivacySensitive(false)
+                .build()
             if (created.state != AudioRecord.STATE_INITIALIZED) {
                 AndroidAgentLogger.warn("WakeWord: AudioRecord init failed")
                 created.release()
