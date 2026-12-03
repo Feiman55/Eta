@@ -2,7 +2,7 @@
 
 > 本文件由 Agent 基于仓库**实际状态**勘察生成（非凭记忆），用于上下文丢失、换设备或长期维护时快速定位每处定制。
 >
-> 生成时快照：分支 `local/voice-tile`，领先上游 14 个提交、43 个差异文件、落后 0 个。
+> 生成时快照：分支 `local/voice-tile`，领先上游 16 个提交、44 个差异文件、落后 0 个。
 
 ---
 
@@ -81,6 +81,7 @@
 
 - 提交：`6d41e2b6`（主体：MIC 音频源、熄屏点亮、锁屏持续显示等迭代）
 - 补充提交：`14759748`（录音声明非隐私敏感，见 6.1，可单独丢弃）
+- 补充提交：`0286d718`（唤醒命中时播放"来了"确认音，见 6.2，仅语音唤醒路径、可单独丢弃）
 - 新增目录 `agent/wake/`（10 个文件）：
   `WakeWordService`、`WakeWordAudio`、`WakeWordActivity`、`WakeWordSettings`、`WakeWordKeywords`、`WakeWordController`、`WakeWordControlReceiver`、`WakeWordAutoStart`、`KwsEngine`、`KwsModelManager`
 - 修改：
@@ -91,13 +92,14 @@
   - `SettingsScreen.kt`：语音唤醒入口（1 个 ArrowPreference）
   - `EtaAssistantOverlayService.kt`：关闭时发 `VOICE_OVERLAY_CLOSED` 广播
   - `EtaVoiceAssistBridgeActivity.kt`：保持可见到浮层关闭
+  - `res/raw/wake_ack.mp3` + `WakeWordService.kt`：确认音资源与 SoundPool 播放（`0286d718`）
 - 关键参数（改这里即可调）：
   - 唤醒词与阈值：`WakeWordKeywords.kt`（`PRESETS`、`THRESHOLD = 0.30f`、`MAX_KEYWORDS = 4`）
   - 音频源：`WakeWordAudio.kt` 第 34~35 行（当前 `AudioSource.MIC`）
   - 能量门控：`WakeWordAudio.ENERGY_GATE`
   - 模型下载地址：`KwsModelManager.URL`
-- 抛弃：删 `agent/wake/` 10 个文件 + strings_eta_wake×3 + ic_wake_word.xml + 上列 6 处修改；
-  提交层面 `git revert 14759748 6d41e2b6` 即可整体摘除（只 revert 一笔也行，6.1 是独立提交）
+- 抛弃：删 `agent/wake/` 10 个文件 + strings_eta_wake×3 + ic_wake_word.xml + `res/raw/wake_ack.mp3` + 上列修改；
+  提交层面 `git revert 14759748 6d41e2b6`（6.1、6.2 是独立提交，可单独 revert）
 
 #### 6.1 唤醒录音声明非隐私敏感（与高德小德共存的关键）
 
@@ -111,6 +113,22 @@
 - 代码：`agent/wake/WakeWordAudio.kt` 的 `open()`；`minSdk = 34`，无需 `Build.VERSION` 判断
 - 副作用：声明与「确实采集用户语音」不符，仅限自用；麦克风绿点指示器仍会出现，不受影响
 - 保留原因：实测只有它能让高德前台时小德与瓦力同时唤醒
+
+#### 6.2 唤醒确认音"来了"（仅语音唤醒）
+
+**用户可见行为**：语音唤醒命中「瓦力」后，除了弹出浮层，还会播放一段约 1 秒的"来了"确认音，
+让用户听到反馈、知道可以开始说话。**快捷开关与长按电源键入口不发声**。
+
+**机制**：确认音只在 `WakeWordService.onWakeWord()` 里经 `SoundPool` 播放。
+`WakeWordService` 是语音唤醒独有的 `:voice` 进程服务，快捷开关（`EtaVoiceAssistTileService`）
+与长按电源键（`EtaVoiceAssistActivity` → Session）都不经过它，因此天然隔离。
+音频在 `onCreate` 预加载、`OnLoadCompleteListener` 置位后才播，避免首次唤醒无声；
+音量跟随媒体流（`STREAM_MUSIC`），加载失败静默跳过不影响唤醒主流程。
+
+- 提交：`0286d718`
+- 资源：`res/raw/wake_ack.mp3`（MPEG-2 Layer III / 16kHz / 32kbps / 单声道 / 4.1KB）
+- 时长约 1.04 秒（28 帧主体 + 1 帧尾部静音），由更大音频按帧裁出，源文件保留在 `Download/ETAlinshi/`
+- 抛弃：`git revert 0286d718`（连资源一并删除）
 
 ### 7. 单次唤醒内连续对话 + 浮层不息屏
 
@@ -213,6 +231,7 @@ git push --force-with-lease origin HEAD:local/voice-tile
 | 4 | 功能 | 浮窗关闭或锁屏仍播报 | `847c0e4b` | 1 文件 +36/−3 | 冲突，须连 `af6320f3` |
 | 5 | 功能 | 语音唤醒（主体） | `6d41e2b6` | 21 文件 +1437/−7 | 冲突，见 7.3 ③ |
 | 6 | 功能 | 唤醒录音声明非隐私敏感 | `14759748` | 1 文件 +14/−8 | 干净 |
+| 6b | 功能 | 唤醒确认音"来了"（仅语音唤醒） | `0286d718` | 2 文件 +资源 | 干净 |
 | 7 | 功能 | 单次唤醒内连续对话 | `af6320f3` | 3 文件 +68/−5 | 干净（连 `5acb9d5`） |
 | 8 | 功能 | 续听复用首轮语音输入界面 | `5acb9d5` | 4 文件 +17/−1 | 干净（连 `af6320f3`） |
 | — | 工程 | CI 自编译构建工作流 | `d42b1aec` | 1 文件 +4/−1 | 干净 |
@@ -226,7 +245,7 @@ git push --force-with-lease origin HEAD:local/voice-tile
 |---|---|---|
 | 仅连续对话 | `git revert 5acb9d5 af6320f3` | +22 / −69 |
 | 恢复"浮窗可见才播报" | `git revert 5acb9d5 af6320f3 847c0e4b` | 4 文件 +16 / −121 |
-| 整条语音唤醒（含声明、连续对话） | `git revert 5acb9d5 af6320f3 14759748 6d41e2b6` | 25 文件 +28 / −1527 |
+| 整条语音唤醒（含声明、连续对话、确认音） | `git revert 5acb9d5 af6320f3 0286d718 14759748 6d41e2b6` | 27 文件 +42 / −1543 |
 | 仅浮层尺寸 | `git revert 49b641e4` | +2 / −31 |
 | 仅非隐私敏感声明 | `git revert 14759748` | +8 / −14 |
 
@@ -262,7 +281,7 @@ stopSelf()
 **全部定制清空**（实测后与 fork 起点 `33be031` 零差异）：
 
 ```bash
-git revert c38bd202 f06b318e 5acb9d5 af6320f3 14759748 6d41e2b6 f89592ea \
+git revert c38bd202 f06b318e 5acb9d5 af6320f3 0286d718 14759748 6d41e2b6 f89592ea \
            847c0e4b 804286bd 49b641e4 d42b1aec e22805b7
 ```
 
