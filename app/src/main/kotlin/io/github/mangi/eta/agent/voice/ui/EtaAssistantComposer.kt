@@ -87,6 +87,8 @@ internal fun AssistantComposer(
     input: TextFieldState,
     speech: EtaSpeechState,
     speechLevel: () -> Float,
+    // [Eta-Fork] 连续对话：续听开麦时复用首轮语音输入界面
+    continuousDialogue: Boolean,
     recognitionEnabled: Boolean,
     inputFocusRequestKey: Int,
     onInputFocus: () -> Unit,
@@ -103,7 +105,9 @@ internal fun AssistantComposer(
     modifier: Modifier = Modifier,
 ) {
     // 按住说话期间保持输入栏：切换布局会移除正被按住的按钮，松手事件随之丢失。
-    val voiceMode = recognitionEnabled && speech.active && !speech.holdToTalk && state.messages.isEmpty()
+    // [Eta-Fork] 连续对话：有历史消息时，续听开麦同样走首轮的语音输入界面
+    val voiceMode = recognitionEnabled && speech.active && !speech.holdToTalk &&
+        (state.messages.isEmpty() || continuousDialogue)
 
     Column(modifier = modifier) {
         if (recognitionEnabled) EtaSpeechFeedback(speech, colors, onOpenSpeechSettings)

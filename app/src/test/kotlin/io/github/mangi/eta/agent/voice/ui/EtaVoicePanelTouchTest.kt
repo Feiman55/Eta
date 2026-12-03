@@ -437,6 +437,8 @@ class EtaVoicePanelTouchTest {
                             state = state.value,
                             input = remember { TextFieldState() },
                             speech = speech.value,
+                            // [Eta-Fork] 连续对话：测试保持首轮/原始行为
+                            continuousDialogue = false,
                             recognitionEnabled = this.recognitionEnabled.value,
                             entranceComplete = entranceComplete.value,
                             onEntranceFinished = {

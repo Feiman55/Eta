@@ -111,6 +111,8 @@ internal fun EtaVoicePanel(
     state: EtaVoiceUiState,
     input: TextFieldState,
     speech: EtaSpeechState,
+    // [Eta-Fork] 连续对话：续听开麦时复用首轮语音输入界面
+    continuousDialogue: Boolean,
     recognitionEnabled: Boolean?,
     entranceComplete: Boolean,
     onEntranceFinished: () -> Unit,
@@ -296,6 +298,8 @@ internal fun EtaVoicePanel(
                 input = input,
                 speech = speech,
                 speechLevel = speechLevel,
+                // [Eta-Fork] 连续对话：续听开麦时复用首轮语音输入界面
+                continuousDialogue = continuousDialogue,
                 recognitionEnabled = recognitionEnabled == true,
                 inputFocusRequestKey = inputFocusRequestKey,
                 onInputFocus = onInputFocus,
@@ -338,6 +342,8 @@ private fun BoxScope.AssistantPanel(
     input: TextFieldState,
     speech: EtaSpeechState,
     speechLevel: () -> Float,
+    // [Eta-Fork] 连续对话：续听开麦时复用首轮语音输入界面
+    continuousDialogue: Boolean,
     recognitionEnabled: Boolean,
     inputFocusRequestKey: Int,
     onInputFocus: () -> Unit,
@@ -748,6 +754,8 @@ private fun BoxScope.AssistantPanel(
             input = input,
             speech = speech,
             speechLevel = speechLevel,
+            // [Eta-Fork] 连续对话：续听开麦时复用首轮语音输入界面
+            continuousDialogue = continuousDialogue,
             recognitionEnabled = recognitionEnabled,
             inputFocusRequestKey = inputFocusRequestKey,
             onInputFocus = onInputFocus,
