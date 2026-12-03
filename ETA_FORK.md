@@ -2,7 +2,7 @@
 
 > 本文件由 Agent 基于仓库**实际状态**勘察生成（非凭记忆），用于上下文丢失、换设备或长期维护时快速定位每处定制。
 >
-> 生成时快照：分支 `local/voice-tile`，领先上游 12 个提交、41 个差异文件、落后 0 个。
+> 生成时快照：分支 `local/voice-tile`，领先上游 14 个提交、43 个差异文件、落后 0 个。
 
 ---
 
@@ -123,12 +123,19 @@
 开关通过 `EXTRA_CONTINUOUS_DIALOGUE` 传入，仅桥（语音唤醒 + 快捷开关）传 `true`，长按电源键不传。
 窗口增加 `FLAG_KEEP_SCREEN_ON`。
 
-- 提交：`47b38cd3`
+**续听界面与首轮一致**（补充提交 `5acb9d5`）：有历史消息后续听开麦，底部仍切回首轮的
+语音胶囊 + 键盘按钮 + 停止按钮，而不是带发送按钮的输入框；上一轮回答保留在上方不被清空。
+改动只在 `AssistantComposer.voiceMode`（`state.messages.isEmpty() || continuousDialogue`），
+由 `continuousDialogue` 开关控制，长按电源键入口与单测不受影响。
+
+- 提交：`af6320f3`
+- 补充提交：`5acb9d5`（续听复用首轮语音输入界面，可单独丢弃）
 - 修改：
   - `EtaAssistantOverlayService.kt`：`continuousDialogue`、`maybeContinueDialogue()`、`FLAG_KEEP_SCREEN_ON`、`EXTRA_CONTINUOUS_DIALOGUE`
   - `EtaVoiceAssistBridgeActivity.kt`：调用 `show(..., continuousDialogue = true)`
   - `WakeWordService.kt`：回退路径同样传 true
-- 抛弃：`git revert 47b38cd3`
+  - `EtaAssistantComposer.kt`、`EtaVoicePanel.kt`：`continuousDialogue` 透传 + `voiceMode` 判定（`5acb9d5`）
+- 抛弃：`git revert 5acb9d5 af6320f3`
 
 ### 8. 已回退的尝试（历史记录，当前无效果）
 
@@ -206,7 +213,8 @@ git push --force-with-lease origin HEAD:local/voice-tile
 | 4 | 功能 | 浮窗关闭或锁屏仍播报 | `847c0e4b` | 1 文件 +36/−3 | 冲突，须连 `af6320f3` |
 | 5 | 功能 | 语音唤醒（主体） | `6d41e2b6` | 21 文件 +1437/−7 | 冲突，见 7.3 ③ |
 | 6 | 功能 | 唤醒录音声明非隐私敏感 | `14759748` | 1 文件 +14/−8 | 干净 |
-| 7 | 功能 | 单次唤醒内连续对话 | `af6320f3` | 3 文件 +68/−5 | 干净 |
+| 7 | 功能 | 单次唤醒内连续对话 | `af6320f3` | 3 文件 +68/−5 | 干净（连 `5acb9d5`） |
+| 8 | 功能 | 续听复用首轮语音输入界面 | `5acb9d5` | 4 文件 +17/−1 | 干净（连 `af6320f3`） |
 | — | 工程 | CI 自编译构建工作流 | `d42b1aec` | 1 文件 +4/−1 | 干净 |
 | — | 工程 | CI run-name 显示提交说明 | `f89592ea` | 1 文件 +26 | 干净 |
 | — | 文档 | ETA_FORK 初版 | `f06b318e` | 1 文件 +163 | 冲突（被 `c38bd202` 改） |
@@ -216,15 +224,15 @@ git push --force-with-lease origin HEAD:local/voice-tile
 
 | 抛弃目标 | 命令 | 实测差异 |
 |---|---|---|
-| 仅连续对话 | `git revert af6320f3` | +5 / −68 |
-| 恢复"浮窗可见才播报" | `git revert af6320f3 847c0e4b` | 3 文件 +8 / −104 |
-| 整条语音唤醒（含声明、连续对话） | `git revert af6320f3 14759748 6d41e2b6` | 21 文件 +11 / −1510 |
+| 仅连续对话 | `git revert 5acb9d5 af6320f3` | +22 / −69 |
+| 恢复"浮窗可见才播报" | `git revert 5acb9d5 af6320f3 847c0e4b` | 4 文件 +16 / −121 |
+| 整条语音唤醒（含声明、连续对话） | `git revert 5acb9d5 af6320f3 14759748 6d41e2b6` | 25 文件 +28 / −1527 |
 | 仅浮层尺寸 | `git revert 49b641e4` | +2 / −31 |
 | 仅非隐私敏感声明 | `git revert 14759748` | +8 / −14 |
 
 ### 7.3 三处耦合（单笔 revert 必冲突）
 
-**① `847c0e4b` ↔ `af6320f3`**：播报推迟逻辑与连续对话插在同一
+**① `847c0e4b` ↔ `af6320f3`（及补充提交 `5acb9d5`）**：播报推迟逻辑与连续对话插在同一
 `if (shouldStopAfterResult) { … }` 块内，且续听必须等播报结束才开麦，语义上也绑死。
 → **撤播报必须连同连续对话一起撤**。
 
@@ -246,7 +254,7 @@ stopSelf()
 1. `git log --oneline upstream/main..HEAD` 找到该功能的提交
 2. `git show <sha>` 确认改动范围
 3. 单提交功能：`git revert <sha>`
-4. 多提交功能：按提交**逆序**一次性给出，如 `git revert af6320f3 14759748 6d41e2b6`
+4. 多提交功能：按提交**逆序**一次性给出，如 `git revert 5acb9d5 af6320f3 14759748 6d41e2b6`（新提交在前，逆序）
 5. 遇冲突按 7.3 的目标态手工收敛后 `git revert --continue`
 6. `grep -rn "\[Eta-Fork\]" app/ | grep <关键词>` 确认无残留
 7. 触发一次构建验证编译通过
@@ -254,7 +262,7 @@ stopSelf()
 **全部定制清空**（实测后与 fork 起点 `33be031` 零差异）：
 
 ```bash
-git revert c38bd202 f06b318e af6320f3 14759748 6d41e2b6 f89592ea \
+git revert c38bd202 f06b318e 5acb9d5 af6320f3 14759748 6d41e2b6 f89592ea \
            847c0e4b 804286bd 49b641e4 d42b1aec e22805b7
 ```
 
