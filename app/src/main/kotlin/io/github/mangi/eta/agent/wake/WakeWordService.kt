@@ -1,7 +1,6 @@
 package io.github.mangi.eta.agent.wake
 
 import android.app.Notification
-import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -18,7 +17,6 @@ import androidx.core.app.NotificationCompat
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.voice.EtaAssistantOverlayService
 import io.github.mangi.eta.agent.voice.EtaVoiceAssistBridgeActivity
-import io.github.mangi.eta.agent.voice.EtaVoiceInteractionService
 import io.github.mangi.eta.core.AndroidAgentLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -181,23 +179,21 @@ class WakeWordService : android.app.Service() {
         // 快捷开关与长按电源键不经过 WakeWordService，因此不会发声。
         playWakeAck()
 
-        // [Eta-Fork] 锁屏：维持原桥逻辑，浮层靠 showWhenLocked 撑在锁屏之上
-        val locked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
-        if (locked) {
-            wakeScreenIfNeeded()
-            val intent = Intent(this, EtaVoiceAssistBridgeActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                putExtra(EtaVoiceAssistBridgeActivity.EXTRA_KEEP_UNTIL_DISMISS, true)
-            }
-            runCatching { startActivity(intent) }
-                .onFailure { AndroidAgentLogger.error("WakeWord: bridge launch failed", it) }
-        } else {
-            // [Eta-Fork] 解锁：走系统语音交互会话（与长按电源键同一通道），不起桥、无回退。
-            // WakeWordService 与 EtaVoiceInteractionService 同在 :voice 进程，能读到 activeService。
-            val ok = runCatching { EtaVoiceInteractionService.requestSession(continuousDialogue = true) }
-                .getOrDefault(false)
-            if (!ok) AndroidAgentLogger.warn("WakeWord: no active voice session, wake ignored")
+        // [Eta-Fork] 熄屏时点亮屏幕 3 秒：浮层虽有 FLAG_SHOW_WHEN_LOCKED，
+        // 但不会自动亮屏，不点亮则入场光效与波形都看不见。
+        wakeScreenIfNeeded()
+
+        val intent = Intent(this, EtaVoiceAssistBridgeActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // [Eta-Fork] 保持桥可见直到浮层关闭，锁屏下浮层才能持续显示
+            putExtra(EtaVoiceAssistBridgeActivity.EXTRA_KEEP_UNTIL_DISMISS, true)
         }
+        runCatching { startActivity(intent) }
+            .onFailure {
+                AndroidAgentLogger.error("WakeWord: bridge launch failed, fallback to overlay", it)
+                // [Eta-Fork] 回退浮层时同样启用连续对话
+                runCatching { EtaAssistantOverlayService.show(this, null, continuousDialogue = true) }
+            }
 
         listenOverlayClosed()
     }

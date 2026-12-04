@@ -59,11 +59,7 @@ internal class EtaVoiceInteractionSession(context: Context) : VoiceInteractionSe
         super.onShow(args, showFlags)
         shown = true
         if (coalescedShow) return
-        // [Eta-Fork] 透传连续对话开关：语音唤醒经 Session 进入时带上，长按电源键不带
-        val continuousDialogue = args?.getBoolean(
-            EtaVoiceInteractionService.EXTRA_CONTINUOUS_DIALOGUE, false,
-        ) == true
-        EtaAssistantOverlayService.show(context, screenContext?.id, continuousDialogue = continuousDialogue)
+        EtaAssistantOverlayService.show(context, screenContext?.id)
     }
 
     override fun onHandleAssist(state: AssistState) {
