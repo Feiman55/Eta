@@ -301,7 +301,35 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             return
         }
         entryShownUptimeMs = SystemClock.uptimeMillis()
-        presentEntryInput()
+        // [Eta-Fork] overlay 的 addView 是异步的：窗口要经过 measure/layout/draw 才真正 visible。
+        // 解锁唤醒不起桥时，麦克风 FGS 的 while-in-use 判定依赖窗口已可见（UID_VISIBLE），
+        // 若在此抢跑会落到 PROC_STATE_FGS 被拒（allowWiu:-1）。等首帧可见后再开麦。
+        presentEntryInputWhenVisible(generation)
+    }
+
+    /**
+     * [Eta-Fork] 等浮层窗口真正可见后再触发开麦。
+     *
+     * 已可见时再等 [WINDOW_VISIBLE_SETTLE_MS] 让系统 procState 跟上；
+     * 未可见则按帧轮询，超过 [MAX_WINDOW_VISIBLE_WAIT_MS] 兜底执行，避免卡死无麦。
+     */
+    private fun presentEntryInputWhenVisible(generation: Long, waitedMs: Long = 0L) {
+        if (generation != entryGeneration) return
+        val view = windowView ?: return
+        val visible = view.isShown && view.width > 0 && view.height > 0
+        if (visible) {
+            view.postDelayed({
+                if (generation == entryGeneration) presentEntryInput()
+            }, WINDOW_VISIBLE_SETTLE_MS)
+            return
+        }
+        if (waitedMs >= MAX_WINDOW_VISIBLE_WAIT_MS) {
+            presentEntryInput()
+            return
+        }
+        view.postDelayed({
+            presentEntryInputWhenVisible(generation, waitedMs + WINDOW_VISIBLE_STEP_MS)
+        }, WINDOW_VISIBLE_STEP_MS)
     }
 
     private fun isFreshVisibleEntry(nowUptimeMs: Long = SystemClock.uptimeMillis()): Boolean =
@@ -1030,6 +1058,15 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
 
         /** [Eta-Fork] 续听前等待播报结束的上限。 */
         private const val SPEAK_WAIT_MS = 60_000L
+
+        /** [Eta-Fork] 窗口已可见后再等一小段时间，让系统 procState 更新为 UID_VISIBLE。 */
+        private const val WINDOW_VISIBLE_SETTLE_MS = 80L
+
+        /** [Eta-Fork] 轮询窗口可见性的步长（约一帧）。 */
+        private const val WINDOW_VISIBLE_STEP_MS = 16L
+
+        /** [Eta-Fork] 等待窗口可见的上限，超时兜底执行避免无麦。 */
+        private const val MAX_WINDOW_VISIBLE_WAIT_MS = 480L
 
         /** [Eta-Fork] 连续空轮上限：达到后停止续听。 */
         private const val MAX_CONTINUOUS_EMPTY_ROUNDS = 3
