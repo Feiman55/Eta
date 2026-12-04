@@ -82,7 +82,6 @@
 - 提交：`6d41e2b6`（主体：MIC 音频源、熄屏点亮、锁屏持续显示等迭代）
 - 补充提交：`14759748`（录音声明非隐私敏感，见 6.1，可单独丢弃）
 - 补充提交：`0286d718`（唤醒命中时播放"来了"确认音，见 6.2，仅语音唤醒路径、可单独丢弃）
-- 补充提交：`e768878f`（解锁后直接起浮层、不经桥，见 6.3，可单独丢弃）
 - 新增目录 `agent/wake/`（10 个文件）：
   `WakeWordService`、`WakeWordAudio`、`WakeWordActivity`、`WakeWordSettings`、`WakeWordKeywords`、`WakeWordController`、`WakeWordControlReceiver`、`WakeWordAutoStart`、`KwsEngine`、`KwsModelManager`
 - 修改：
@@ -100,7 +99,7 @@
   - 能量门控：`WakeWordAudio.ENERGY_GATE`
   - 模型下载地址：`KwsModelManager.URL`
 - 抛弃：删 `agent/wake/` 10 个文件 + strings_eta_wake×3 + ic_wake_word.xml + `res/raw/wake_ack.mp3` + 上列修改；
-  提交层面 `git revert e768878f 14759748 6d41e2b6`（6.1、6.2、6.3 是独立提交，可单独 revert）
+  提交层面 `git revert 14759748 6d41e2b6`（6.1、6.2 是独立提交，可单独 revert）
 
 #### 6.1 唤醒录音声明非隐私敏感（与高德小德共存的关键）
 
@@ -130,35 +129,6 @@
 - 资源：`res/raw/wake_ack.mp3`（MPEG-2 Layer III / 16kHz / 32kbps / 单声道 / 4.1KB）
 - 时长约 1.04 秒（28 帧主体 + 1 帧尾部静音），由更大音频按帧裁出，源文件保留在 `Download/ETAlinshi/`
 - 抛弃：`git revert 0286d718`（连资源一并删除）
-
-#### 6.3 解锁后直接起浮层、不经桥（解决视频 App 退小窗）
-
-**用户可见行为**：解锁状态下语音唤醒「瓦力」时，前台正在播放的视频 App（影视仓等）
-**不再被挤成小窗**，浮层直接叠在它上面；说话、录音、连续对话都正常。
-
-**问题背景**：语音唤醒原本要起透明桥 Activity（`EtaVoiceAssistBridgeActivity`）来换取
-"应用有可见前台 Activity"，否则 ColorOS 拒绝 microphone 前台服务。但桥用
-`LAUNCH_SINGLE_TASK` + 独立 `taskAffinity` 新建任务栈，把前台视频 App 顶成
-`visible=false`，视频 App 自带的"退后台自动画中画"逻辑随即触发 → 退小窗，浮层也被压住。
-
-**解法**：`WakeWordService.onWakeWord()` 按锁屏状态分流——
-- **锁屏**：仍走桥（浮层需桥的 `showWhenLocked` 撑在锁屏之上，见第六节）
-- **解锁**：直接 `EtaAssistantOverlayService.show(..., continuousDialogue = true)`，**不启动任何 Activity**
-
-解锁路径能录音的原因：`WakeWordService` 本身就是 `microphone` 类型前台服务、持续在跑，
-浮层再申请 microphone FGS 时系统按 `uidState = FGS` / `code = UID_VISIBLE` 放行。
-实测日志（影视仓前台、无桥）：
-`Background started FGS: Allowed [uidState: FGS; code:UID_VISIBLE]` + `AudioRecord start status 0`，
-且全程无 `PipTransition`、无桥 Activity。**不依赖 root**（root 仅用于抓日志/实验）。
-
-**为什么只有语音唤醒能这么做**：
-- 快捷开关：`startActivityAndCollapse` 靠启动 Activity 才收起控制中心面板，去桥则面板不收回
-- 锁屏：见第六节，浮层需桥撑住
-- 长按电源键：走系统 VoiceInteractionSession，本就不经此路径
-
-- 提交：`e768878f`
-- 修改：仅 `WakeWordService.kt`（`onWakeWord` 分流，+ `KeyguardManager` import）
-- 抛弃：`git revert e768878f`（恢复"唤醒一律走桥"）
 
 ### 7. 单次唤醒内连续对话 + 浮层不息屏
 
@@ -191,6 +161,19 @@
 |---|---|---|
 | 原 `11a903cf` | 唤醒录音改为间歇模式（每 20s 释放 300ms） | 已证实无效，历史重写中移除 |
 | 原 `25f17537` / `621751ae` | 非隐私敏感声明 + 其回退（两笔抵消） | 已重做为 6.1 的独立提交 |
+
+| `e768878f` | 解锁语音唤醒直接起 overlay、不走桥（意在避免视频 App 退小窗） | **已回退**（`ccd7b27b`）：overlay 窗口不给麦克风权限 |
+| `5c5b512e` | 等浮层窗口可见后再申请麦克风（试图修复上一条） | **已回退**（`ccd7b27b`）：等 1~5 秒 procState 仍是 FGS |
+
+**关于 overlay 能否替代桥的结论（实测，勿重复尝试）**：
+Android 判定 microphone FGS 能否启动，看的是进程 `procState` 与 `allowWiu`。
+`TYPE_APPLICATION_OVERLAY` 窗口**即使可见、甚至获得焦点，进程 procState 仍停在 `FGS`**，
+等待 1s / 3s / 5s 均无变化，`allowWiu` 恒为 `-1` → 麦克风被拒。
+对照实测：走桥时 `code: ACTIVITY_STARTER`、`allowWiu: 52`、`AudioRecord start status 0`；
+长按电源键走 `VoiceInteractionSession` 时同样 `ACTIVITY_STARTER`、`allowWiu: 52`。
+**结论：麦克风必须由 Activity 或系统语音会话提供前台身份，overlay 窗口永远不够。**
+唯一的替代路线是让 `WakeWordService`（它启动时在前台、已合法持有麦克风）持续采集、
+把 PCM 转交浮层做 ASR，浮层自身不申请 microphone FGS——改动大，尚未实施。
 
 **另有 specialUse 前台类型改造曾被尝试并回退**：当前 `WakeWordService` 仍是 `foregroundServiceType="microphone"` + `FOREGROUND_SERVICE_TYPE_MICROPHONE`。
 
@@ -241,7 +224,7 @@ git push --force-with-lease origin HEAD:local/voice-tile
 |---|---|---|
 | 开启语音唤醒后小布 hotword 不弹窗 | ColorOS 检测到 `microphone` 类型 FGS 后抑制第三方/系统助手弹窗；高德用普通前台录音不受影响 | 未解决（specialUse 方案已试并回退） |
 | 高德在前台时与小德互相打断 | 唤醒录音默认被判隐私敏感，两边互相 `silenced` | 已解决：`setPrivacySensitive(false)`，见 6.1 |
-| 语音唤醒把前台视频 App（影视仓等）挤成小窗 | 桥 Activity 新建任务栈使视频 App `visible=false`，触发其自动画中画 | 已解决：解锁时直接起浮层不走桥，见 6.3 |
+| 语音唤醒把前台视频 App（影视仓等）挤成小窗 | 桥 Activity 新建任务栈使视频 App `visible=false`，触发其自动画中画 | **未解决**：去桥方案已证伪（overlay 拿不到麦克风），见第八节 |
 | 锁屏浮层靠桥 Activity 的 `showWhenLocked` 支撑 | 三方 overlay 的 `FLAG_SHOW_WHEN_LOCKED` 在 ColorOS 安全锁屏下不足 | 已用桥保持可见绕过 |
 | 锁屏下返回手势可能被 Keyguard 消费 | 系统限制 | 部分机型不可用 |
 
@@ -263,7 +246,6 @@ git push --force-with-lease origin HEAD:local/voice-tile
 | 5 | 功能 | 语音唤醒（主体） | `6d41e2b6` | 21 文件 +1437/−7 | 冲突，见 7.3 ③ |
 | 6 | 功能 | 唤醒录音声明非隐私敏感 | `14759748` | 1 文件 +14/−8 | 干净 |
 | 6b | 功能 | 唤醒确认音"来了"（仅语音唤醒） | `0286d718` | 2 文件 +资源 | 干净 |
-| 6c | 功能 | 解锁起浮层不经桥（防视频退小窗） | `e768878f` | 1 文件 +14/−24 | 干净 |
 | 7 | 功能 | 单次唤醒内连续对话 | `af6320f3` | 3 文件 +68/−5 | 干净（连 `5acb9d5`） |
 | 8 | 功能 | 续听复用首轮语音输入界面 | `5acb9d5` | 4 文件 +17/−1 | 干净（连 `af6320f3`） |
 | — | 工程 | CI 自编译构建工作流 | `d42b1aec` | 1 文件 +4/−1 | 干净 |
@@ -277,7 +259,7 @@ git push --force-with-lease origin HEAD:local/voice-tile
 |---|---|---|
 | 仅连续对话 | `git revert 5acb9d5 af6320f3` | +22 / −69 |
 | 恢复"浮窗可见才播报" | `git revert 5acb9d5 af6320f3 847c0e4b` | 4 文件 +16 / −121 |
-| 整条语音唤醒（含声明、连续对话、确认音、解锁不走桥） | `git revert e768878f 0286d718 5acb9d5 af6320f3 14759748 6d41e2b6` | 25 文件 +12 / −1572 |
+| 整条语音唤醒（含声明、连续对话、确认音） | `git revert 0286d718 5acb9d5 af6320f3 14759748 6d41e2b6` | 25 文件 +12 / −1562 |
 | 仅浮层尺寸 | `git revert 49b641e4` | +2 / −31 |
 | 仅非隐私敏感声明 | `git revert 14759748` | +8 / −14 |
 
@@ -313,10 +295,14 @@ stopSelf()
 **全部定制清空**（实测后与 fork 起点 `33be031` 零差异）：
 
 ```bash
-git revert e768878f c84bcd2b 0286d718 e7149c01 5acb9d5 cacda8cc c38bd202 f06b318e \
-           af6320f3 14759748 6d41e2b6 f89592ea 847c0e4b 804286bd 49b641e4 d42b1aec e22805b7
+git revert 0286d718 5acb9d5 af6320f3 14759748 6d41e2b6 f89592ea 847c0e4b \
+           804286bd 49b641e4 d42b1aec e22805b7 5c5b512e e768878f
 ```
-实测：44 文件 +32 / −2408，结果与 fork 起点 `33be031` 完全一致。
+实测：43 文件 +32 / −2110，代码部分与 fork 起点 `33be031` 完全一致，
+仅 `ETA_FORK.md` 残留（该文件由各文档提交维护，清空时手工删除即可）。
+
+注意 `5c5b512e` / `e768878f` 这两笔去 overlay 的实验已由 `ccd7b27b` 回退，
+把它们放在列表末尾（先 revert 功能提交、再 revert 这两笔实验）可避免冲突。
 
 **顺序必须严格"从新到旧"（逆序）**。`e768878f`、`0286d718`、`af6320f3` 都改过
 `WakeWordService.onWakeWord()` 的同一段，顺序错乱会在该文件产生冲突；按上列逆序可零冲突。
