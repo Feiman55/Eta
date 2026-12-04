@@ -28,17 +28,24 @@ class EtaVoiceInteractionService : VoiceInteractionService() {
         )
     }
 
-    private fun showEtaSession() {
-        showSession(Bundle(), AssistantContextFlags.forSdk(Build.VERSION.SDK_INT))
+    private fun showEtaSession(continuousDialogue: Boolean) {
+        val args = Bundle().apply {
+            putBoolean(EXTRA_CONTINUOUS_DIALOGUE, continuousDialogue)
+        }
+        showSession(args, AssistantContextFlags.forSdk(Build.VERSION.SDK_INT))
     }
 
     companion object {
         @Volatile
         private var activeService: EtaVoiceInteractionService? = null
 
-        internal fun requestSession(): Boolean {
+        // [Eta-Fork] 与浮层服务共用同一 extra，供 Session 透传连续对话开关
+        const val EXTRA_CONTINUOUS_DIALOGUE = "io.github.mangi.eta.extra.CONTINUOUS_DIALOGUE"
+
+        // [Eta-Fork] 默认 false：桥与长按电源键的无参调用行为不变
+        internal fun requestSession(continuousDialogue: Boolean = false): Boolean {
             val service = activeService ?: return false
-            service.showEtaSession()
+            service.showEtaSession(continuousDialogue)
             return true
         }
     }
