@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.wake
 
 import android.app.Notification
+import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -179,21 +180,30 @@ class WakeWordService : android.app.Service() {
         // 快捷开关与长按电源键不经过 WakeWordService，因此不会发声。
         playWakeAck()
 
-        // [Eta-Fork] 熄屏时点亮屏幕 3 秒：浮层虽有 FLAG_SHOW_WHEN_LOCKED，
-        // 但不会自动亮屏，不点亮则入场光效与波形都看不见。
-        wakeScreenIfNeeded()
-
-        val intent = Intent(this, EtaVoiceAssistBridgeActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            // [Eta-Fork] 保持桥可见直到浮层关闭，锁屏下浮层才能持续显示
-            putExtra(EtaVoiceAssistBridgeActivity.EXTRA_KEEP_UNTIL_DISMISS, true)
-        }
-        runCatching { startActivity(intent) }
-            .onFailure {
-                AndroidAgentLogger.error("WakeWord: bridge launch failed, fallback to overlay", it)
-                // [Eta-Fork] 回退浮层时同样启用连续对话
-                runCatching { EtaAssistantOverlayService.show(this, null, continuousDialogue = true) }
+        // [Eta-Fork] 按锁屏状态分流：
+        // 锁屏时浮层需桥的 showWhenLocked 撑在锁屏之上，仍走桥；
+        // 解锁时直接起浮层、不启动任何 Activity，避免把前台视频 App 顶到后台而触发它的小窗。
+        // 解锁路径能录音的前提：WakeWordService 自身已是 microphone 前台服务在运行，
+        // 浮层再申请 microphone FGS 时系统按 uidState=FGS 放行（ColorOS 实测通过）。
+        val locked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+        if (locked) {
+            // 熄屏时点亮屏幕 3 秒：浮层虽有 FLAG_SHOW_WHEN_LOCKED，但不会自动亮屏。
+            wakeScreenIfNeeded()
+            val intent = Intent(this, EtaVoiceAssistBridgeActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                // [Eta-Fork] 保持桥可见直到浮层关闭，锁屏下浮层才能持续显示
+                putExtra(EtaVoiceAssistBridgeActivity.EXTRA_KEEP_UNTIL_DISMISS, true)
             }
+            runCatching { startActivity(intent) }
+                .onFailure {
+                    AndroidAgentLogger.error("WakeWord: bridge launch failed, fallback to overlay", it)
+                    runCatching { EtaAssistantOverlayService.show(this, null, continuousDialogue = true) }
+                }
+        } else {
+            // 解锁：直接起浮层，不经桥、不进 new task
+            runCatching { EtaAssistantOverlayService.show(this, null, continuousDialogue = true) }
+                .onFailure { AndroidAgentLogger.error("WakeWord: overlay show failed", it) }
+        }
 
         listenOverlayClosed()
     }
