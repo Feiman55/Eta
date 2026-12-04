@@ -2,7 +2,7 @@
 
 > 本文件由 Agent 基于仓库**实际状态**勘察生成（非凭记忆），用于上下文丢失、换设备或长期维护时快速定位每处定制。
 >
-> 生成时快照：分支 `local/voice-tile`，领先上游 16 个提交、44 个差异文件、落后 0 个。
+> 生成时快照：分支 `local/voice-tile`，领先上游 18 个提交、45 个差异文件、落后 0 个。
 
 ---
 
@@ -130,6 +130,27 @@
 - 时长约 1.04 秒（28 帧主体 + 1 帧尾部静音），由更大音频按帧裁出，源文件保留在 `Download/ETAlinshi/`
 - 抛弃：`git revert 0286d718`（连资源一并删除）
 
+#### 6.3 解锁后语音唤醒走系统语音会话（去桥，实验性）
+
+**用户可见行为**：解锁状态下语音唤醒「瓦力」，不再启动透明桥 Activity，
+而是走与长按电源键相同的系统语音交互会话（VoiceInteractionSession）通道。
+连续对话照常可用；**锁屏时保持原桥逻辑不变**（浮层靠桥的 `showWhenLocked` 撑在锁屏上）。
+
+**机制与前提**：
+- `WakeWordService` 与 `EtaVoiceInteractionService` 同在 `:voice` 进程，前者可直接调
+  `requestSession(continuousDialogue=true)` 读到后者 `onReady()` 设置的 `activeService`，
+  经 `showSession(Bundle, ...)` 起会话——这是主进程的桥做不到的（跨进程读到 null）。
+- 连续对话开关经 `showSession` 的 Bundle 透传：`EtaVoiceInteractionService.EXTRA_CONTINUOUS_DIALOGUE`
+  → Session `onShow(args)` 读出 → `EtaAssistantOverlayService.show(..., continuousDialogue=...)`。
+  长按电源键入口传默认值 false，行为不变。
+- **必须在系统设置里把 Eta 设为默认数字助理**，否则 `activeService` 为空、会话起不来。
+- 解锁分支**无回退桥**：会话起不来时本次唤醒不弹浮层（确认音仍响）。测试阶段如此，出问题整体 revert。
+
+- 提交：`0d1ca7be`
+- 修改：`EtaVoiceInteractionService.kt`、`EtaVoiceInteractionSession.kt`、`WakeWordService.kt`
+- 快捷开关、长按电源键不受影响（仍用原路径）
+- 抛弃：`git revert 0d1ca7be`
+
 ### 7. 单次唤醒内连续对话 + 浮层不息屏
 
 **用户可见行为**：一次唤醒后，说完一句得到回答，浮层会**自动重新开麦**等你继续说，无需手动点麦克风；
@@ -232,6 +253,7 @@ git push --force-with-lease origin HEAD:local/voice-tile
 | 5 | 功能 | 语音唤醒（主体） | `6d41e2b6` | 21 文件 +1437/−7 | 冲突，见 7.3 ③ |
 | 6 | 功能 | 唤醒录音声明非隐私敏感 | `14759748` | 1 文件 +14/−8 | 干净 |
 | 6b | 功能 | 唤醒确认音"来了"（仅语音唤醒） | `0286d718` | 2 文件 +资源 | 干净 |
+| 6c | 功能 | 解锁后走语音会话去桥（实验性） | `0d1ca7be` | 3 文件 +34/−19 | 干净 |
 | 7 | 功能 | 单次唤醒内连续对话 | `af6320f3` | 3 文件 +68/−5 | 干净（连 `5acb9d5`） |
 | 8 | 功能 | 续听复用首轮语音输入界面 | `5acb9d5` | 4 文件 +17/−1 | 干净（连 `af6320f3`） |
 | — | 工程 | CI 自编译构建工作流 | `d42b1aec` | 1 文件 +4/−1 | 干净 |
@@ -245,7 +267,7 @@ git push --force-with-lease origin HEAD:local/voice-tile
 |---|---|---|
 | 仅连续对话 | `git revert 5acb9d5 af6320f3` | +22 / −69 |
 | 恢复"浮窗可见才播报" | `git revert 5acb9d5 af6320f3 847c0e4b` | 4 文件 +16 / −121 |
-| 整条语音唤醒（含声明、连续对话、确认音） | `git revert 5acb9d5 af6320f3 0286d718 14759748 6d41e2b6` | 27 文件 +42 / −1543 |
+| 整条语音唤醒（含声明、连续对话、确认音、去桥） | `git revert 5acb9d5 af6320f3 0d1ca7be 0286d718 14759748 6d41e2b6` | 30 文件 +76 / −1562 |
 | 仅浮层尺寸 | `git revert 49b641e4` | +2 / −31 |
 | 仅非隐私敏感声明 | `git revert 14759748` | +8 / −14 |
 
@@ -281,7 +303,7 @@ stopSelf()
 **全部定制清空**（实测后与 fork 起点 `33be031` 零差异）：
 
 ```bash
-git revert c38bd202 f06b318e 5acb9d5 af6320f3 0286d718 14759748 6d41e2b6 f89592ea \
+git revert c38bd202 f06b318e 5acb9d5 af6320f3 0d1ca7be 0286d718 14759748 6d41e2b6 f89592ea \
            847c0e4b 804286bd 49b641e4 d42b1aec e22805b7
 ```
 
