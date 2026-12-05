@@ -2,7 +2,7 @@
 
 > 本文件由 Agent 基于仓库**实际状态**勘察生成（非凭记忆），用于上下文丢失、换设备或长期维护时快速定位每处定制。
 >
-> 生成时快照：分支 `local/voice-tile`，领先上游 26 个提交、44 个差异文件、落后 0 个。
+> 生成时快照：分支 `local/voice-tile`，领先上游 29 个提交、44 个差异文件、落后 0 个。
 
 ---
 
@@ -82,7 +82,8 @@
 - 提交：`6d41e2b6`（主体：MIC 音频源、熄屏点亮、锁屏持续显示等迭代）
 - 补充提交：`14759748`（录音声明非隐私敏感，见 6.1，可单独丢弃）
 - 补充提交：`0286d718`（唤醒命中时播放"来了"确认音，见 6.2，仅语音唤醒路径、可单独丢弃）
-- 补充提交：`74f0bea`（解锁唤醒的桥改为瞬时销毁、锁屏保持常驻，见 6.3）
+- 补充提交：`74f0bea`（解锁桥瞬时销毁、锁屏常驻，见 6.3 历史）→ 已被 `eb4fedf` 取代
+- 补充提交：`eb4fedf`（语音唤醒浮层统一由服务直起、桥只提供前台身份，见 6.3）
 - 新增目录 `agent/wake/`（10 个文件）：
   `WakeWordService`、`WakeWordAudio`、`WakeWordActivity`、`WakeWordSettings`、`WakeWordKeywords`、`WakeWordController`、`WakeWordControlReceiver`、`WakeWordAutoStart`、`KwsEngine`、`KwsModelManager`
 - 修改：
@@ -131,22 +132,39 @@
 - 时长约 1.04 秒（28 帧主体 + 1 帧尾部静音），由更大音频按帧裁出，源文件保留在 `Download/ETAlinshi/`
 - 抛弃：`git revert 0286d718`（连资源一并删除）
 
-#### 6.3 桥的两种生命周期：解锁瞬时、锁屏常驻
+#### 6.3 浮层启动与桥解耦：桥只提供前台身份
 
-**用户可见行为**：解锁状态语音唤醒时，透明桥只出现一瞬即销毁，不再整场会话挂在最上层；
-锁屏唤醒仍保持原来的常驻透明桥（浮层能一直显示在锁屏上）。
+**用户可见行为**：影视仓等视频 App 前台时语音唤醒，浮层仍会正常弹出、能正常多轮录音；
+未解耦前这个场景浮层根本起不来（详见第八节）。
 
-**机制**：`WakeWordService.onWakeWord()` 用 `KeyguardManager.isKeyguardLocked` 分流：
+**根因**：影视仓被置 `visible=false` 后会立刻主动 `START HOME` 抢前台，抢在桥 `onCreate` 执行之前，
+导致写在桥 `onCreate` 里的 `EtaAssistantOverlayService.show()` 从没被调用——浮层起不来，
+KWS 卡在 `paused` 直到 `RESUME_FALLBACK_MS`（60s）超时才恢复监听（表现为"唤醒麦克风丢失"）。
 
-- 解锁：不传 `EXTRA_KEEP_UNTIL_DISMISS`，桥在 `onCreate` 内立即 `finish()`，与快捷开关走同一条路径；
-  浮层借用桥留下的一次 `ACTIVITY_STARTER` 宽限期申请 microphone 前台服务。
-- 锁屏：仍传 `true`，桥保持可见直到收到 `VOICE_OVERLAY_CLOSED`。原因是三方 overlay 无法自行显示在
-  ColorOS 安全锁屏上，需要桥的 `showWhenLocked` 让 Keyguard 进入 occluded 后才能露出浮层。
+**机制**（`eb4fedf`，取代 `74f0bea`）：
 
-- 提交：`74f0bea`
-- 注意：瞬时桥**仍然会让前台视频 App 退小窗**，因为 Activity 只要出现过就会把下层置为 `visible=false`，
-  与桥存活时长无关（快捷开关的 15ms 桥同样如此）。详见第八节。
-- 抛弃：随语音唤醒整体回退（`git revert 74f0bea`）
+- `WakeWordService.onWakeWord()` 在 `startActivity(桥)` 后**直接** `EtaAssistantOverlayService.show(...)`，
+  浮层启动不再依赖桥是否 resume。
+- 桥统一带 `EXTRA_SKIP_ENTRY`，`onCreate` 里不再起浮层，只提供一次前台身份（`START` 时即生效）。
+- 解锁 / 锁屏都一样解耦，区别只在：锁屏桥额外带 `EXTRA_KEEP_UNTIL_DISMISS` 保持可见，
+  让三方 overlay 能显示在 ColorOS 安全锁屏上（`showWhenLocked` 撑开 Keyguard）。
+- 实测：浮层 `addWindow`+`HAS_DRAWN` 正常；首轮 `ACTIVITY_STARTER/52`，后续 `UID_VISIBLE/50`，
+  `PERMISSION type=ir5` 0 次。
+
+- 提交：`eb4fedf`（前序 `74f0bea` 已作废，回退时用 `eb4fedf` 即可）
+- 注意：解耦**没有解决**视频退小窗——桥仍会出现并把视频置 `visible=false`，这是 Activity 的固有行为。
+- 抛弃：随语音唤醒整体回退（`git revert eb4fedf`；若要连旧瞬时桥一起清，再 revert `74f0bea`）
+
+#### 6.4 快捷开关浮层与桥解耦
+
+**用户可见行为**：影视仓等视频 App 前台时点快捷开关，浮层仍正常弹出（未解耦前同 6.3 的根因，浮层不出）。
+
+**机制**（`c135ccf`）：`EtaVoiceAssistTileService.onClick()` 在 `startActivityAndCollapse(桥)` 后直接
+`EtaAssistantOverlayService.show(...)`；桥的 intent 带 `EXTRA_SKIP_ENTRY`，`onCreate` 不再起浮层，
+只负责让系统收起控制中心面板、提供一次前台身份。与语音唤醒解耦方式一致，但归属不同功能组。
+
+- 提交：`c135ccf`
+- 抛弃：随快捷开关整体回退（`git revert c135ccf`，再 revert `e22805b7`）
 
 ### 7. 单次唤醒内连续对话 + 浮层不息屏
 
@@ -210,6 +228,16 @@ Android 判定 microphone FGS 能否启动，看的是进程 `procState` 与 `al
 - 而 Activity 一旦出现，前台视频必然 `visible=false` 并触发其自动画中画——与桥存在 15ms 还是 22 秒无关。
 - 因此“免桥 + 不顶视频”在无 VIS 绑定场景下不可实现。唯一未证伪的方向是系统 `VoiceInteractionSession`
   （长按电源键路径，`ACTIVITY_STARTER` / `allowWiu:52`），代价是必须保证默认数字助理持续绑定。
+
+**2026-12-05 追加实测（影视仓前台唤醒浮层不出，已修复）**：
+
+| 现象 | 影视仓播放中语音唤醒（或快捷开关）→ 浮层完全不出、语音唤醒 KWS 停摆约 60 秒 |
+|---|---|
+| 根因 | 桥 `START` 成功后，影视仓被置 `visible=false` 时**主动 `START HOME` 抢前台**（日志 `mCallingUid=10362`），抢在桥 `onCreate` 之前；桥从未 resume、`onCreate` 未执行，写在其中的 `EtaAssistantOverlayService.show()` 从不调用 |
+| 连带 | `onWakeWord()` 已置 `paused=true`，本靠浮层关闭广播恢复；浮层没起→广播不来→只能等 `RESUME_FALLBACK_MS`（60s）超时，表现为"唤醒麦克风丢失"（非系统权限被撤） |
+| 证据 | 该场景日志中 `VRI[EtaVoiceAssistBridgeActivity]`、`EtaVoiceAssistBridgeActivity draw finished`、`etaassistantoverlay` 命中全为 0 |
+| 修复 | `eb4fedf`（语音唤醒）、`c135ccf`（快捷开关）：浮层改由调用方（WakeWordService / TileService）在 `startActivity(桥)` 后直接拉起，桥带 `EXTRA_SKIP_ENTRY` 不再起浮层；实测浮层 `addWindow`+`HAS_DRAWN` 恢复，首轮 `ACTIVITY_STARTER/52`、后续 `UID_VISIBLE/50` |
+| 未解决 | 桥仍会把视频置 `visible=false` 退小窗——这是 Activity 的固有行为，解耦只修"浮层不出"，不修"退小窗" |
 
 **另有 specialUse 前台类型改造曾被尝试并回退**：当前 `WakeWordService` 仍是 `foregroundServiceType="microphone"` + `FOREGROUND_SERVICE_TYPE_MICROPHONE`。
 
@@ -284,7 +312,8 @@ git push --force-with-lease origin HEAD:local/voice-tile
 | 6b | 功能 | 唤醒确认音"来了"（仅语音唤醒） | `0286d718` | 2 文件 +资源 | 干净 |
 | 7 | 功能 | 单次唤醒内连续对话 | `af6320f3` | 3 文件 +68/−5 | 干净（连 `5acb9d5`） |
 | 8 | 功能 | 续听复用首轮语音输入界面 | `5acb9d5` | 4 文件 +17/−1 | 干净（连 `af6320f3`） |
-| 9 | 功能 | 解锁唤醒桥改瞬时销毁（锁屏不变，见 6.3） | `74f0bea` | 1 文件 +8/−2 | 干净 |
+| 9 | 功能 | 语音唤醒浮层与桥解耦（解锁+锁屏，见 6.3） | `eb4fedf` | 2 文件 +17/−12 | 干净（取代 `74f0bea`） |
+| 9b | 功能 | 快捷开关浮层与桥解耦（见 6.4） | `c135ccf` | 1 文件 +6 | 干净 |
 | — | 工程 | CI 自编译构建工作流 | `d42b1aec` | 1 文件 +4/−1 | 干净 |
 | — | 工程 | CI run-name 显示提交说明 | `f89592ea` | 1 文件 +26 | 干净 |
 | — | 文档 | ETA_FORK 初版 | `f06b318e` | 1 文件 +163 | 冲突（被 `c38bd202` 改） |
@@ -296,7 +325,8 @@ git push --force-with-lease origin HEAD:local/voice-tile
 |---|---|---|
 | 仅连续对话 | `git revert 5acb9d5 af6320f3` | +22 / −69 |
 | 恢复"浮窗可见才播报" | `git revert 5acb9d5 af6320f3 847c0e4b` | 4 文件 +16 / −121 |
-| 整条语音唤醒（含声明、连续对话、确认音、桥策略） | `git revert 74f0bea 0286d718 5acb9d5 af6320f3 14759748 6d41e2b6` | 原组合实测 25 文件 +12 / −1562；加入 `74f0bea` 后待复测 |
+| 整条语音唤醒（含声明、连续对话、确认音、桥解耦） | `git revert eb4fedf 0286d718 5acb9d5 af6320f3 14759748 6d41e2b6` | 原组合实测 25 文件 +12 / −1562；含 `eb4fedf` 后待复测 |
+| 整条快捷开关（含浮层解耦） | `git revert c135ccf e22805b7` | 待复测 |
 | 仅浮层尺寸 | `git revert 49b641e4` | +2 / −31 |
 | 仅非隐私敏感声明 | `git revert 14759748` | +8 / −14 |
 
