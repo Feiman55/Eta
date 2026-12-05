@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.wake
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -183,10 +184,15 @@ class WakeWordService : android.app.Service() {
         // 但不会自动亮屏，不点亮则入场光效与波形都看不见。
         wakeScreenIfNeeded()
 
+        // [Eta-Fork] 语音唤醒的桥策略：
+        // - 解锁：不保持桥，与快捷开关一致，由桥 onCreate 内立即 finish，只借用一次前台身份；
+        // - 锁屏：保持桥可见直到浮层关闭，三方 overlay 无法自行显示在 ColorOS 安全锁屏上。
+        val keyguardLocked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
         val intent = Intent(this, EtaVoiceAssistBridgeActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            // [Eta-Fork] 保持桥可见直到浮层关闭，锁屏下浮层才能持续显示
-            putExtra(EtaVoiceAssistBridgeActivity.EXTRA_KEEP_UNTIL_DISMISS, true)
+            if (keyguardLocked) {
+                putExtra(EtaVoiceAssistBridgeActivity.EXTRA_KEEP_UNTIL_DISMISS, true)
+            }
         }
         runCatching { startActivity(intent) }
             .onFailure {
