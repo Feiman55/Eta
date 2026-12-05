@@ -43,11 +43,17 @@ class EtaVoiceAssistTileService : TileService() {
 
         runCatching { startActivityAndCollapse(bridgePendingIntent()) }
             .onFailure { AndroidAgentLogger.error("Voice tile: launch failed", it) }
+        // [Eta-Fork] 快捷开关：浮层由本服务直接拉起，桥只负责让系统收起面板、提供一次前台身份。
+        // 影视仓等 App 被置 visible=false 后会抢先回桌面打断桥 onCreate，解耦后浮层不依赖桥是否 resume。
+        runCatching { EtaAssistantOverlayService.show(this, null, continuousDialogue = true) }
+            .onFailure { AndroidAgentLogger.error("Voice tile: overlay launch failed", it) }
     }
 
     private fun bridgePendingIntent(): PendingIntent {
         val intent = Intent(this, EtaVoiceAssistBridgeActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // [Eta-Fork] 桥只提供前台身份，不再起浮层（浮层已由 onClick 直接拉起）。
+            .putExtra(EtaVoiceAssistBridgeActivity.EXTRA_SKIP_ENTRY, true)
         val options = ActivityOptions.makeBasic().apply {
             // 从 SystemUI 触发启动 Activity 属于后台启动，Android 14+ 需显式放行。
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
