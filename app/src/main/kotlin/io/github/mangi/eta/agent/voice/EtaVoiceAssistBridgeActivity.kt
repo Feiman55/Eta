@@ -28,10 +28,11 @@ class EtaVoiceAssistBridgeActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // 首选 voice interaction 会话（与长按电源键一致），失败回退浮层，两者都不启动其它界面。
-        // [Eta-Fork] 桥仅被语音唤醒与快捷开关使用，两者都需要连续对话，故统一传 true；
-        // 长按电源键不经过本 Activity，行为保持原样。
-        if (!EtaVoiceInteractionService.requestSession()) {
+        // [Eta-Fork] 语音唤醒（解锁/锁屏）：浮层已由 WakeWordService 直接拉起，
+        // 本桥只负责提供一次前台身份，即使被影视仓抢掉前台没走到这里也不影响浮层。
+        // 快捷开关不传此 extra，仍在 onCreate 内起浮层，行为不变。
+        val skipEntry = intent?.getBooleanExtra(EXTRA_SKIP_ENTRY, false) == true
+        if (!skipEntry && !EtaVoiceInteractionService.requestSession()) {
             EtaAssistantOverlayService.show(this, null, continuousDialogue = true)
         }
 
@@ -77,6 +78,9 @@ class EtaVoiceAssistBridgeActivity : Activity() {
         /** [Eta-Fork] 为 true 时保持桥可见直到收到浮层关闭广播；默认 false（立即 finish）。 */
         const val EXTRA_KEEP_UNTIL_DISMISS =
             "io.github.mangi.eta.extra.BRIDGE_KEEP_UNTIL_DISMISS"
+
+        /** [Eta-Fork] 为 true 时桥不再起浮层（浮层已由调用方直接拉起），仅借用前台身份。 */
+        const val EXTRA_SKIP_ENTRY = "io.github.mangi.eta.extra.BRIDGE_SKIP_ENTRY"
 
         /** [Eta-Fork] 浮层关闭广播，由 EtaAssistantOverlayService 发出。 */
         private const val ACTION_OVERLAY_CLOSED =

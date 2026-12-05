@@ -184,22 +184,23 @@ class WakeWordService : android.app.Service() {
         // 但不会自动亮屏，不点亮则入场光效与波形都看不见。
         wakeScreenIfNeeded()
 
-        // [Eta-Fork] 语音唤醒的桥策略：
-        // - 解锁：不保持桥，与快捷开关一致，由桥 onCreate 内立即 finish，只借用一次前台身份；
-        // - 锁屏：保持桥可见直到浮层关闭，三方 overlay 无法自行显示在 ColorOS 安全锁屏上。
+        // [Eta-Fork] 语音唤醒的桥策略（浮层一律由本服务直接拉起，不依赖桥 onCreate 是否执行）：
+        // - 解锁：桥瞬时 finish，只借用一次 ACTIVITY_STARTER 身份；
+        // - 锁屏：桥保持可见直到浮层关闭，让三方 overlay 能显示在 ColorOS 安全锁屏上。
         val keyguardLocked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
         val intent = Intent(this, EtaVoiceAssistBridgeActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // 桥只提供前台身份，浮层由本服务直接拉起；影视仓等 App 会抢先回桌面打断桥 onCreate。
+            putExtra(EtaVoiceAssistBridgeActivity.EXTRA_SKIP_ENTRY, true)
             if (keyguardLocked) {
                 putExtra(EtaVoiceAssistBridgeActivity.EXTRA_KEEP_UNTIL_DISMISS, true)
             }
         }
         runCatching { startActivity(intent) }
-            .onFailure {
-                AndroidAgentLogger.error("WakeWord: bridge launch failed, fallback to overlay", it)
-                // [Eta-Fork] 回退浮层时同样启用连续对话
-                runCatching { EtaAssistantOverlayService.show(this, null, continuousDialogue = true) }
-            }
+            .onFailure { AndroidAgentLogger.error("WakeWord: bridge launch failed", it) }
+        // [Eta-Fork] 语音唤醒（解锁/锁屏）浮层统一由服务直接拉起，桥被抢前台也能弹出。
+        runCatching { EtaAssistantOverlayService.show(this, null, continuousDialogue = true) }
+            .onFailure { AndroidAgentLogger.error("WakeWord: overlay launch failed", it) }
 
         listenOverlayClosed()
     }
