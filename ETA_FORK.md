@@ -2,7 +2,7 @@
 
 > 本文件由 Agent 基于仓库**实际状态**勘察生成（非凭记忆），用于上下文丢失、换设备或长期维护时快速定位每处定制。
 >
-> 生成时快照：分支 `local/voice-tile`，领先上游 25 个提交、44 个差异文件、落后 0 个。
+> 生成时快照：分支 `local/voice-tile`，领先上游 26 个提交、44 个差异文件、落后 0 个。
 
 ---
 
@@ -82,6 +82,7 @@
 - 提交：`6d41e2b6`（主体：MIC 音频源、熄屏点亮、锁屏持续显示等迭代）
 - 补充提交：`14759748`（录音声明非隐私敏感，见 6.1，可单独丢弃）
 - 补充提交：`0286d718`（唤醒命中时播放"来了"确认音，见 6.2，仅语音唤醒路径、可单独丢弃）
+- 补充提交：`74f0bea`（解锁唤醒的桥改为瞬时销毁、锁屏保持常驻，见 6.3）
 - 新增目录 `agent/wake/`（10 个文件）：
   `WakeWordService`、`WakeWordAudio`、`WakeWordActivity`、`WakeWordSettings`、`WakeWordKeywords`、`WakeWordController`、`WakeWordControlReceiver`、`WakeWordAutoStart`、`KwsEngine`、`KwsModelManager`
 - 修改：
@@ -130,6 +131,23 @@
 - 时长约 1.04 秒（28 帧主体 + 1 帧尾部静音），由更大音频按帧裁出，源文件保留在 `Download/ETAlinshi/`
 - 抛弃：`git revert 0286d718`（连资源一并删除）
 
+#### 6.3 桥的两种生命周期：解锁瞬时、锁屏常驻
+
+**用户可见行为**：解锁状态语音唤醒时，透明桥只出现一瞬即销毁，不再整场会话挂在最上层；
+锁屏唤醒仍保持原来的常驻透明桥（浮层能一直显示在锁屏上）。
+
+**机制**：`WakeWordService.onWakeWord()` 用 `KeyguardManager.isKeyguardLocked` 分流：
+
+- 解锁：不传 `EXTRA_KEEP_UNTIL_DISMISS`，桥在 `onCreate` 内立即 `finish()`，与快捷开关走同一条路径；
+  浮层借用桥留下的一次 `ACTIVITY_STARTER` 宽限期申请 microphone 前台服务。
+- 锁屏：仍传 `true`，桥保持可见直到收到 `VOICE_OVERLAY_CLOSED`。原因是三方 overlay 无法自行显示在
+  ColorOS 安全锁屏上，需要桥的 `showWhenLocked` 让 Keyguard 进入 occluded 后才能露出浮层。
+
+- 提交：`74f0bea`
+- 注意：瞬时桥**仍然会让前台视频 App 退小窗**，因为 Activity 只要出现过就会把下层置为 `visible=false`，
+  与桥存活时长无关（快捷开关的 15ms 桥同样如此）。详见第八节。
+- 抛弃：随语音唤醒整体回退（`git revert 74f0bea`）
+
 ### 7. 单次唤醒内连续对话 + 浮层不息屏
 
 **用户可见行为**：一次唤醒后，说完一句得到回答，浮层会**自动重新开麦**等你继续说，无需手动点麦克风；
@@ -174,6 +192,24 @@ Android 判定 microphone FGS 能否启动，看的是进程 `procState` 与 `al
 **结论：麦克风必须由 Activity 或系统语音会话提供前台身份，overlay 窗口永远不够。**
 唯一的替代路线是让 `WakeWordService`（它启动时在前台、已合法持有麦克风）持续采集、
 把 PCM 转交浮层做 ASR，浮层自身不申请 microphone FGS——改动大，尚未实施。
+
+**2026-12-05 追加实测（免桥方案二次证伪，勿再尝试）**
+
+| 尝试 | 提交 | 结果 |
+|---|---|---|
+| 解锁唤醒直接 `show()` 浮层、完全不建桥 | `1936ddc`（已丢弃） | 首次 `startForeground(MICROPHONE)` 被判 `PROC_STATE_FGS` / `allowWiu:-1`，系统明示 `Foreground service started from background can not have … microphone access` |
+| 监听态先画出 220dp/0.3 面板，等渐显 260ms 后再开麦 | 同上 | 窗口 `HAS_DRAWN` 之后 488ms / 507ms 仍被拒，判定与窗口是否绘制、画了多大内容无关 |
+| PiP 桥：声明 `supportsPictureInPicture`，`enterPictureInPictureMode` 后立即 finish | `dbec05a`（已丢弃） | ColorOS 丢弃 `setLaunchWindowingMode(PINNED)`（`TaskLaunchParamsModifier` 记 `windowing-mode=1`），桥仍全屏进场，影视仓照样 `visible=false` 进小窗 |
+
+**结论细化**：
+
+- 麦克风权限依赖一次 **Activity 启动事件**产生的 `ACTIVITY_STARTER` 身份，且该身份是短时效的
+  （实测：把 Eta 切前台再快速唤醒可以录音，间隔久了就失效）。
+- `UID_VISIBLE` 只在“该 UID 曾经有过 Activity”之后出现；此后浮层窗口能维持这个状态，覆盖整场连续对话。
+- 没有 Activity 事件时，无论窗口 `HAS_DRAWN`、面板多大、内容多少，一律 `PROC_STATE_FGS` / `-1`。
+- 而 Activity 一旦出现，前台视频必然 `visible=false` 并触发其自动画中画——与桥存在 15ms 还是 22 秒无关。
+- 因此“免桥 + 不顶视频”在无 VIS 绑定场景下不可实现。唯一未证伪的方向是系统 `VoiceInteractionSession`
+  （长按电源键路径，`ACTIVITY_STARTER` / `allowWiu:52`），代价是必须保证默认数字助理持续绑定。
 
 **另有 specialUse 前台类型改造曾被尝试并回退**：当前 `WakeWordService` 仍是 `foregroundServiceType="microphone"` + `FOREGROUND_SERVICE_TYPE_MICROPHONE`。
 
@@ -224,7 +260,7 @@ git push --force-with-lease origin HEAD:local/voice-tile
 |---|---|---|
 | 开启语音唤醒后小布 hotword 不弹窗 | ColorOS 检测到 `microphone` 类型 FGS 后抑制第三方/系统助手弹窗；高德用普通前台录音不受影响 | 未解决（specialUse 方案已试并回退） |
 | 高德在前台时与小德互相打断 | 唤醒录音默认被判隐私敏感，两边互相 `silenced` | 已解决：`setPrivacySensitive(false)`，见 6.1 |
-| 语音唤醒把前台视频 App（影视仓等）挤成小窗 | 桥 Activity 新建任务栈使视频 App `visible=false`，触发其自动画中画 | **未解决**：去桥方案已证伪（overlay 拿不到麦克风），见第八节 |
+| 语音唤醒把前台视频 App（影视仓等）挤成小窗 | 任何 Activity 出现都会让视频 App `visible=false` 并触发其自动画中画；实测 15ms 的瞬时桥同样触发 | **未解决**：免桥方案两次证伪（见第八节）；系统 Session 路线需 VIS 持续绑定，未实测 |
 | 锁屏浮层靠桥 Activity 的 `showWhenLocked` 支撑 | 三方 overlay 的 `FLAG_SHOW_WHEN_LOCKED` 在 ColorOS 安全锁屏下不足 | 已用桥保持可见绕过 |
 | 锁屏下返回手势可能被 Keyguard 消费 | 系统限制 | 部分机型不可用 |
 
@@ -248,6 +284,7 @@ git push --force-with-lease origin HEAD:local/voice-tile
 | 6b | 功能 | 唤醒确认音"来了"（仅语音唤醒） | `0286d718` | 2 文件 +资源 | 干净 |
 | 7 | 功能 | 单次唤醒内连续对话 | `af6320f3` | 3 文件 +68/−5 | 干净（连 `5acb9d5`） |
 | 8 | 功能 | 续听复用首轮语音输入界面 | `5acb9d5` | 4 文件 +17/−1 | 干净（连 `af6320f3`） |
+| 9 | 功能 | 解锁唤醒桥改瞬时销毁（锁屏不变，见 6.3） | `74f0bea` | 1 文件 +8/−2 | 干净 |
 | — | 工程 | CI 自编译构建工作流 | `d42b1aec` | 1 文件 +4/−1 | 干净 |
 | — | 工程 | CI run-name 显示提交说明 | `f89592ea` | 1 文件 +26 | 干净 |
 | — | 文档 | ETA_FORK 初版 | `f06b318e` | 1 文件 +163 | 冲突（被 `c38bd202` 改） |
@@ -259,7 +296,7 @@ git push --force-with-lease origin HEAD:local/voice-tile
 |---|---|---|
 | 仅连续对话 | `git revert 5acb9d5 af6320f3` | +22 / −69 |
 | 恢复"浮窗可见才播报" | `git revert 5acb9d5 af6320f3 847c0e4b` | 4 文件 +16 / −121 |
-| 整条语音唤醒（含声明、连续对话、确认音） | `git revert 0286d718 5acb9d5 af6320f3 14759748 6d41e2b6` | 25 文件 +12 / −1562 |
+| 整条语音唤醒（含声明、连续对话、确认音、桥策略） | `git revert 74f0bea 0286d718 5acb9d5 af6320f3 14759748 6d41e2b6` | 原组合实测 25 文件 +12 / −1562；加入 `74f0bea` 后待复测 |
 | 仅浮层尺寸 | `git revert 49b641e4` | +2 / −31 |
 | 仅非隐私敏感声明 | `git revert 14759748` | +8 / −14 |
 
