@@ -27,6 +27,7 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.overlay.AgentOverlayClearance
+import io.github.mangi.eta.agent.overlay.AgentOverlayForkLayout
 import io.github.mangi.eta.agent.overlay.AgentOverlayState
 import io.github.mangi.eta.agent.overlay.ui.AgentOverlayCapsule
 import io.github.mangi.eta.agent.overlay.ui.AgentOverlayGlow
@@ -347,27 +348,39 @@ internal class AgentRuntimeOverlayHost(
         val vdActive = virtualDisplayState.value.active
         val focusable = capsuleSupplementFocusable.value
         // 虚拟屏激活时窗口宽度固定为展开档，避免展开/收起修改 WindowManager 宽度引发居中水平跳帧。
-        val widthDp = if (vdActive) {
-            CAPSULE_STAGE_WINDOW_WIDTH_DP
-        } else {
-            CAPSULE_WINDOW_WIDTH_DP
+        val widthDp = when {
+            // [Eta-Fork] 收起态（含虚拟屏）统一缩到顶栏左上角小胶囊；展开态仍按上游分档。
+            !expanding && AgentOverlayForkLayout.ENABLED -> AgentOverlayForkLayout.COLLAPSED_WINDOW_WIDTH_DP
+            vdActive -> CAPSULE_STAGE_WINDOW_WIDTH_DP
+            else -> CAPSULE_WINDOW_WIDTH_DP
         }
         val heightDp = when {
             focusable && expanding -> CAPSULE_SUPPLEMENT_HEIGHT_DP
             expanding && vdActive -> CAPSULE_STAGE_HEIGHT_DP
             expanding -> CAPSULE_CONTROLS_HEIGHT_DP
+            // [Eta-Fork] 收起态高度保持 68dp（与上游默认收起高度一致，仅位置改变）。
             else -> CAPSULE_COLLAPSED_HEIGHT_DP
         }
-        setCapsuleWindowSize(widthDp, heightDp)
+        setCapsuleWindowSize(widthDp, heightDp, expanding)
     }
 
-    private fun setCapsuleWindowSize(widthDp: Int, heightDp: Int) {
+    private fun setCapsuleWindowSize(widthDp: Int, heightDp: Int, expanding: Boolean = capsuleExpanded.value) {
         val wm = windowManager ?: return
         val capsule = capsuleView ?: return
         val lp = capsuleParams ?: return
         val width = dpToPx(widthDp)
         val height = dpToPx(heightDp)
-        if (lp.width == width && lp.height == height) return
+        // [Eta-Fork] 位置与尺寸一次更新，避免先迁位再改尺寸造成闪烁。
+        if (AgentOverlayForkLayout.ENABLED) {
+            applyForkCapsulePosition(lp, expanding)
+        }
+        if (lp.width == width && lp.height == height) {
+            // 尺寸未变但位置可能因展开/收起而变，仍需刷新一次。
+            if (AgentOverlayForkLayout.ENABLED) {
+                runCatching { wm.updateViewLayout(capsule, lp) }
+            }
+            return
+        }
         lp.width = width
         lp.height = height
         runCatching { wm.updateViewLayout(capsule, lp) }.onFailure { throwable ->
@@ -436,7 +449,14 @@ internal class AgentRuntimeOverlayHost(
      */
     private fun capsuleLayoutParams(): WindowManager.LayoutParams =
         WindowManager.LayoutParams(
-            dpToPx(if (virtualDisplayState.value.active) CAPSULE_STAGE_WINDOW_WIDTH_DP else CAPSULE_WINDOW_WIDTH_DP),
+            // [Eta-Fork] 胶囊创建时必为收起态：宽度用顶栏小胶囊尺寸。抛弃时还原为上游 if(vdActive) ... else ...。
+            dpToPx(
+                when {
+                    AgentOverlayForkLayout.ENABLED -> AgentOverlayForkLayout.COLLAPSED_WINDOW_WIDTH_DP
+                    virtualDisplayState.value.active -> CAPSULE_STAGE_WINDOW_WIDTH_DP
+                    else -> CAPSULE_WINDOW_WIDTH_DP
+                },
+            ),
             dpToPx(CAPSULE_COLLAPSED_HEIGHT_DP),
             overlayType(),
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
@@ -448,9 +468,26 @@ internal class AgentRuntimeOverlayHost(
             // 贴在状态栏下方居中：远离多数应用的主要点击区，也和系统胶囊、流体云的位置习惯一致。
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             y = statusBarHeightPx()
+            // [Eta-Fork] 本地顶栏布局：收起态贴状态栏左侧。抛弃时删除本段，恢复到上面的居中默认。
+            if (AgentOverlayForkLayout.ENABLED) {
+                applyForkCapsulePosition(this, capsuleExpanded.value)
+            }
             windowAnimations = 0
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
         }
+
+    /** [Eta-Fork] 按展开状态把胶囊窗口定位到“左上角收起”或“居中展开”。 */
+    private fun applyForkCapsulePosition(lp: WindowManager.LayoutParams, expanding: Boolean) {
+        if (expanding) {
+            AgentOverlayForkLayout.applyExpanded(lp, statusBarHeightPx())
+        } else {
+            AgentOverlayForkLayout.applyCollapsed(
+                lp,
+                dpToPx(AgentOverlayForkLayout.COLLAPSED_LEFT_DP),
+                dpToPx(AgentOverlayForkLayout.COLLAPSED_TOP_DP),
+            )
+        }
+    }
 
     private fun statusBarHeightPx(): Int {
         val metrics = (overlayContext().getSystemService(Context.WINDOW_SERVICE) as? WindowManager)

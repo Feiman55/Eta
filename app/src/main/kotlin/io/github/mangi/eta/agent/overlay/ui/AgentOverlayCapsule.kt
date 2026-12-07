@@ -78,6 +78,7 @@ import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import io.github.mangi.eta.agent.overlay.AgentOverlayPhase
+import io.github.mangi.eta.agent.overlay.AgentOverlayForkLayout
 import io.github.mangi.eta.agent.overlay.AgentOverlayState
 import io.github.mangi.eta.agent.overlay.localizedText
 import androidx.compose.runtime.getValue
@@ -160,6 +161,9 @@ internal fun AgentOverlayCapsule(
 
     val targetCapsuleWidth by animateDpAsState(
         targetValue = when {
+            // [Eta-Fork] 收起态顶栏小胶囊：内容宽度缩到与窗口一致（含虚拟屏收起态）。
+            !expanded && AgentOverlayForkLayout.ENABLED ->
+                AgentOverlayForkLayout.COLLAPSED_CONTENT_WIDTH_DP.dp
             virtualDisplay.active && expanded -> StageCapsuleWidth
             virtualDisplay.active -> MicroLensCapsuleWidth
             else -> DefaultCapsuleWidth
