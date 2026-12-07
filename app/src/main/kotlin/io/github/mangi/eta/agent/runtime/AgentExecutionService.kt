@@ -13,10 +13,8 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.overlay.AgentOverlayForkTuning
 import io.github.mangi.eta.agent.overlay.AgentOverlayStatus
 import io.github.mangi.eta.agent.overlay.localizedText
-import io.github.mangi.eta.agent.tool.AgentToolRequirements
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.ui.MainActivity
@@ -116,21 +114,10 @@ internal class AgentExecutionService : Service() {
                     }
                 }
             }
-        // [Eta-Fork] GUI 期间流体云“查看”改为发展开画布；非 GUI / 无流体云仍打开 MainActivity。抛弃时回到只构造 open。
-        val open: PendingIntent = if (AgentOverlayForkTuning.FLUID_CLOUD_DRIVES_GUI &&
-            AgentOverlayForkTuning.fluidCloudCurrentlyActive
-        ) {
-            PendingIntent.getService(
-                this, 0,
-                Intent(this, AgentRuntimeService::class.java).setAction(AgentRuntimeService.ACTION_EXPAND_CANVAS),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-        } else {
-            PendingIntent.getActivity(
-                this, 0, openIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-        }
+        val open = PendingIntent.getActivity(
+            this, 0, openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val stop = PendingIntent.getService(
             this, 1, Intent(this, AgentExecutionService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -177,24 +164,12 @@ internal class AgentExecutionService : Service() {
 
     /** 状态栏胶囊约 7 个字符可完整显示；更长时只取动作，具体目标留在应用内。 */
     private fun AgentOverlayStatus.shortText(): String = when (this) {
-        is AgentOverlayStatus.RunningTool -> toolShortText(name)
-        is AgentOverlayStatus.HostedToolRunning -> toolShortText(name)
+        is AgentOverlayStatus.RunningTool, is AgentOverlayStatus.HostedToolRunning -> getString(R.string.execution_chip_running)
         AgentOverlayStatus.Paused -> getString(R.string.overlay_paused)
         AgentOverlayStatus.Stopping -> getString(R.string.overlay_stopping)
         AgentOverlayStatus.GeneratingAnswer -> getString(R.string.execution_chip_answering)
         else -> getString(R.string.overlay_reasoning)
     }
-
-    // [Eta-Fork] GUI 触摸工具显示“触摸中”，其余工具仍是“操作中”；自绘浮层 localizedText 不受影响。
-    // 抛弃本功能时：把上面 RunningTool/HostedToolRunning 两个分支还原为 getString(R.string.execution_chip_running)，删除本函数。
-    private fun toolShortText(name: String): String =
-        if (AgentOverlayForkTuning.FLUID_CLOUD_DRIVES_GUI &&
-            AgentToolRequirements.requiresGuiControl(name)
-        ) {
-            getString(R.string.execution_chip_touching)
-        } else {
-            getString(R.string.execution_chip_running)
-        }
 
     companion object {
         private const val CHANNEL = "eta_execution"

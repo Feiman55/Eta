@@ -27,7 +27,6 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.overlay.AgentOverlayClearance
-import io.github.mangi.eta.agent.overlay.AgentOverlayForkTuning
 import io.github.mangi.eta.agent.overlay.AgentOverlayState
 import io.github.mangi.eta.agent.overlay.ui.AgentOverlayCapsule
 import io.github.mangi.eta.agent.overlay.ui.AgentOverlayGlow
@@ -76,8 +75,6 @@ internal class AgentRuntimeOverlayHost(
     private val virtualDisplayState = mutableStateOf(VirtualDisplaySnapshot.Inactive)
     private val capsuleExpanded = mutableStateOf(false)
     private val capsuleSupplementFocusable = mutableStateOf(false)
-    /** [Eta-Fork] 流体云驱动 GUI 期间为 true：收起态浮层不显示，收起后移除浮层只剩流体云。 */
-    private var fluidCloudDriving = false
     /** Agent 手势穿过胶囊时为 true：窗口不可触摸，胶囊淡出让路。 */
     private val capsuleYielded = mutableStateOf(false)
     private val restoreCapsule = Runnable { setCapsuleYielded(false) }
@@ -117,10 +114,6 @@ internal class AgentRuntimeOverlayHost(
     val isCapsuleVisible: Boolean
         get() = capsuleView != null
 
-    /** [Eta-Fork] 胶囊当前是否处于展开态；供流体云显隐策略判断。 */
-    val isCapsuleExpanded: Boolean
-        get() = capsuleExpanded.value
-
     val isResultCardVisible: Boolean
         get() = resultCardView != null
 
@@ -146,26 +139,6 @@ internal class AgentRuntimeOverlayHost(
 
     fun resetExpansion() {
         capsuleExpanded.value = false
-    }
-
-    /** [Eta-Fork] 由 AgentRuntimeService 投影“流体云是否驱动 GUI”，控制收起态显隐与收起终点。 */
-    fun setFluidCloudDriving(active: Boolean) {
-        if (fluidCloudDriving == active) return
-        fluidCloudDriving = active
-        if (active && !capsuleExpanded.value) {
-            // 切到流体云驱动且未展开：移除收起态浮层，屏幕只留流体云；展开态则不打扰用户。
-            mainHandler.post { removeAmbientWindows() }
-        }
-    }
-
-    /** [Eta-Fork] 流体云“查看”点击时调用：确保浮层存在并直接展开画布/控制面板。 */
-    fun expandForFluidCloud() {
-        if (!AgentOverlayForkTuning.FLUID_CLOUD_DRIVES_GUI) return
-        mainHandler.post {
-            if (capsuleView == null) showAmbient()
-            if (capsuleView == null) return@post
-            if (!capsuleExpanded.value) toggleCapsule()
-        }
     }
 
     fun setKeepScreenOn(enabled: Boolean) {
@@ -365,11 +338,6 @@ internal class AgentRuntimeOverlayHost(
 
     private fun onCapsuleCollapsedSettled() {
         if (!capsuleExpanded.value) {
-            // [Eta-Fork] 流体云驱动模式下收起即移除浮层，回到只剩流体云；非流体云维持原有缩窗行为。
-            if (AgentOverlayForkTuning.FLUID_CLOUD_DRIVES_GUI && fluidCloudDriving) {
-                removeAmbientWindows()
-                return
-            }
             VirtualDisplayController.setStageExpanded(false)
             updateCapsuleWindowBounds(expanding = false)
         }

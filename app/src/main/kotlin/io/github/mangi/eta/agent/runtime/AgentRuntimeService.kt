@@ -3,7 +3,6 @@ package io.github.mangi.eta.agent.runtime
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import android.annotation.SuppressLint
-import android.app.NotificationManager
 import android.app.Service
 import android.app.ActivityOptions
 import android.app.PendingIntent
@@ -32,7 +31,6 @@ import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.media.AgentImageCodec
 import io.github.mangi.eta.agent.overlay.AgentHapticFeedback
-import io.github.mangi.eta.agent.overlay.AgentOverlayForkTuning
 import io.github.mangi.eta.agent.overlay.AgentOverlayPhase
 import io.github.mangi.eta.agent.overlay.AgentOverlayState
 import io.github.mangi.eta.agent.overlay.AgentOverlayStatus
@@ -143,14 +141,6 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // [Eta-Fork] 流体云“查看”发展开画布：fluidCloudCurrentlyActive 时由浮层展开；否则维持原 KEEP_ALIVE 逻辑。
-        if (intent?.action == ACTION_EXPAND_CANVAS) {
-            // 仅在仍有活跃任务时展开，避免任务已结束、通知残留时弹出空画布。
-            if (AgentOverlayForkTuning.FLUID_CLOUD_DRIVES_GUI && runs.all().isNotEmpty()) {
-                mainHandler.post { overlayHost.expandForFluidCloud() }
-            }
-            return START_NOT_STICKY
-        }
         if (intent?.action != ACTION_KEEP_ALIVE || runs.all().isEmpty()) {
             stopSelf(startId)
         }
@@ -997,24 +987,7 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
     }
 
     private fun ensureOverlayVisible() {
-        // [Eta-Fork] 流体云可用且正在 GUI 操作时，不显示收起态浮层（屏幕只留流体云）；
-        // 点“查看”时由 expandForFluidCloud 临时创建并展开。判断自包含，不依赖 publishExecutionState 的调用顺序。
-        if (AgentOverlayForkTuning.FLUID_CLOUD_DRIVES_GUI &&
-            fluidCloudCanBePromoted() && hasActiveGuiControl() &&
-            !overlayHost.isCapsuleExpanded
-        ) {
-            overlayHost.removeAmbientWindows()
-            return
-        }
         overlayHost.showAmbient()
-    }
-
-    /** [Eta-Fork] 当前是否有 Agent 持有 GUI 控制权（正在操作前台 App 或虚拟屏）。 */
-    private fun hasActiveGuiControl(): Boolean {
-        val guiState = guiControl.state.value
-        return guiState.ownerRunId?.let { id ->
-            runs.get(id)?.let { !it.session.isTerminal }
-        } == true || overlayHost.virtualDisplayActive
     }
 
     private fun syncActiveRunOverlayVisibility(run: RuntimeRunRegistry.Run?) {
@@ -1130,14 +1103,6 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         val guiOverlayActive = overlayHost.isCapsuleVisible ||
             (owner != null && !owner.session.isTerminal) ||
             overlayHost.virtualDisplayActive
-        // [Eta-Fork] 流体云可用性 + GUI 期间由流体云接管：可用则 GUI 时不压流体云、隐藏自绘收起态胶囊。
-        // 流体云不可用（无权限/旧系统）时 fluidCloudDrives=false，行为完全回到现状。
-        val fluidCloudAvailable = fluidCloudCanBePromoted()
-        // 用 hasActiveGuiControl() 而非 guiOverlayActive，与 ensureOverlayVisible 的判断保持一致，避免“流体云+自绘胶囊”双显。
-        val fluidCloudDrives = AgentOverlayForkTuning.FLUID_CLOUD_DRIVES_GUI &&
-            fluidCloudAvailable && hasActiveGuiControl() && !allActiveRunsSilent
-        AgentOverlayForkTuning.fluidCloudCurrentlyActive = fluidCloudDrives
-        overlayHost.setFluidCloudDriving(fluidCloudDrives)
         AgentExecutionService.updateRunStatus(
             this,
             if (allActiveRunsSilent) null else status,
@@ -1146,20 +1111,8 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             archivedSource = archive?.first.orEmpty(),
             archivedKey = archive?.second.orEmpty(),
             startedAtEpochMs = targetRun?.startedAtEpochMs ?: 0L,
-            suppressLiveUpdate = (guiOverlayActive || allActiveRunsSilent) && !fluidCloudDrives,
+            suppressLiveUpdate = guiOverlayActive || allActiveRunsSilent,
         )
-    }
-
-    /**
-     * [Eta-Fork] 流体云（Promoted Ongoing Notification）当前是否可用；抛弃本功能时删除。
-     * 以“用户是否授予 POST_PROMOTED_NOTIFICATIONS + 通知总开关”为依据，正好对应“有没有给流体云权限”；
-     * 用权限字符串检查而非高版本 API（canPostPromotedNotifications 仅 36.1+），避免低版本 NoSuchMethodError。
-     */
-    private fun fluidCloudCanBePromoted(): Boolean {
-        val nm = getSystemService(NotificationManager::class.java) ?: return false
-        if (!nm.areNotificationsEnabled()) return false
-        return checkSelfPermission("android.permission.POST_PROMOTED_NOTIFICATIONS") ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED
     }
 
     private fun isSilentScheduledRun(request: AgentRuntimeWire.RunRequest): Boolean {
@@ -1318,8 +1271,6 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         }
 
         private const val ACTION_KEEP_ALIVE = "io.github.mangi.eta.agent.runtime.KEEP_ALIVE"
-        // [Eta-Fork] 流体云“查看”点击时发展开虚拟屏画布；抛弃本功能时删除此常量及相关分支。
-        internal const val ACTION_EXPAND_CANVAS = "io.github.mangi.eta.agent.runtime.EXPAND_CANVAS"
         private const val WAKE_LOCK_TAG = "Eta:AgentRun"
         private const val LEGACY_STOPPED_ERROR = "已停止"
         private const val SYNTHETIC_STOPPED_ERROR = "eta_status:stopped"
