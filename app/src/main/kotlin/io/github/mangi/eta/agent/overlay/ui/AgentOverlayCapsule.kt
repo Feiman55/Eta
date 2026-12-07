@@ -181,8 +181,7 @@ internal fun AgentOverlayCapsule(
             fadeOut(tween(140)),
     ) {
         val capsuleShape = RoundedCornerShape(targetCapsuleCorner)
-        // [Eta-Fork] 背景不透明度统一 0.3f（收起/展开一致），引用见 AgentOverlayForkTuning.CAPSULE_BG_ALPHA；抛弃时还原为 0.95f
-        val capsuleBg = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = AgentOverlayForkTuning.CAPSULE_BG_ALPHA)
+        val capsuleBg = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.95f)
         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             Column(
                 modifier = Modifier
