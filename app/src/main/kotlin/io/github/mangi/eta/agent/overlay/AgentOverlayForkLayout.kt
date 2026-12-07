@@ -25,27 +25,23 @@ internal object AgentOverlayForkLayout {
     /** 收起态上边缘（dp）：比时间上缘 63px 高一点，不贴 0。 */
     const val COLLAPSED_TOP_DP = 9
 
-    /** 收起态：贴顶栏左侧，用 START 重力 + 固定 x/y；放开所有 inset，避免窗口被状态栏/挖孔下推。 */
+    /** 收起态：贴顶栏左侧，用 START 重力 + 固定绝对坐标（inset 已在窗口创建时固定放开，这里不再动）。 */
     fun applyCollapsed(lp: WindowManager.LayoutParams, leftPx: Int, topPx: Int) {
         lp.gravity = Gravity.TOP or Gravity.START
         lp.x = leftPx
         lp.y = topPx
-        // 关键：不放开 inset 时，非应用窗口原点会被状态栏+挖孔整体下推约 141px，y 就不准了。
-        lp.setFitInsetsTypes(0)
-        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
     }
 
-    /** 展开态：维持上游居中，贴状态栏下方；恢复构造默认的 inset/cutout，保证与上游位置一致。 */
-    fun applyExpanded(
-        lp: WindowManager.LayoutParams,
-        statusBarHeightPx: Int,
-        defaultFitInsets: Int,
-        defaultCutoutMode: Int,
-    ) {
+    /** 展开态：居中，贴状态栏下方；坐标同样按屏幕绝对原点算（inset 已在窗口创建时固定放开）。 */
+    fun applyExpanded(lp: WindowManager.LayoutParams, statusBarHeightPx: Int) {
         lp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
         lp.x = 0
         lp.y = statusBarHeightPx
-        lp.setFitInsetsTypes(defaultFitInsets)
-        lp.layoutInDisplayCutoutMode = defaultCutoutMode
+    }
+
+    /** 窗口创建时调用一次：固定放开所有 inset 与挖孔，使后续 x/y 都是屏幕绝对坐标，切换时不再触发重排。 */
+    fun applyInsetsOnce(lp: WindowManager.LayoutParams) {
+        lp.setFitInsetsTypes(0)
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
     }
 }

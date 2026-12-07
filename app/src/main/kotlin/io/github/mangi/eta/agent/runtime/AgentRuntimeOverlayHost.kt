@@ -76,9 +76,6 @@ internal class AgentRuntimeOverlayHost(
     private val virtualDisplayState = mutableStateOf(VirtualDisplaySnapshot.Inactive)
     private val capsuleExpanded = mutableStateOf(false)
     private val capsuleSupplementFocusable = mutableStateOf(false)
-    /** [Eta-Fork] 记录胶囊窗口构造时的默认 inset 参数，展开态恢复用，保证与上游位置一致。 */
-    private var capsuleDefaultFitInsets = 0
-    private var capsuleDefaultCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
     /** Agent 手势穿过胶囊时为 true：窗口不可触摸，胶囊淡出让路。 */
     private val capsuleYielded = mutableStateOf(false)
     private val restoreCapsule = Runnable { setCapsuleYielded(false) }
@@ -472,9 +469,9 @@ internal class AgentRuntimeOverlayHost(
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             y = statusBarHeightPx()
             // [Eta-Fork] 本地顶栏布局：收起态贴状态栏左侧。抛弃时删除本段，恢复到上面的居中默认。
+            // [Eta-Fork] 本地顶栏布局：inset 在创建时固定放开一次，之后收起/展开只改绝对坐标，避免 inset 重算二次跳。
             if (AgentOverlayForkLayout.ENABLED) {
-                capsuleDefaultFitInsets = fitInsetsTypes
-                capsuleDefaultCutoutMode = layoutInDisplayCutoutMode
+                AgentOverlayForkLayout.applyInsetsOnce(this)
                 applyForkCapsulePosition(this, capsuleExpanded.value)
             }
             windowAnimations = 0
@@ -484,12 +481,7 @@ internal class AgentRuntimeOverlayHost(
     /** [Eta-Fork] 按展开状态把胶囊窗口定位到“左上角收起”或“居中展开”。 */
     private fun applyForkCapsulePosition(lp: WindowManager.LayoutParams, expanding: Boolean) {
         if (expanding) {
-            AgentOverlayForkLayout.applyExpanded(
-                lp,
-                statusBarHeightPx(),
-                capsuleDefaultFitInsets,
-                capsuleDefaultCutoutMode,
-            )
+            AgentOverlayForkLayout.applyExpanded(lp, statusBarHeightPx())
         } else {
             AgentOverlayForkLayout.applyCollapsed(
                 lp,
