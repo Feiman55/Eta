@@ -332,15 +332,24 @@ internal class AgentRuntimeOverlayHost(
     private fun toggleCapsule() {
         val expand = !capsuleExpanded.value
         VirtualDisplayController.setStageExpanded(expand && virtualDisplayState.value.active)
-        // 先把窗口扩到展开档再开始动画；收起由胶囊在动画结束后回调 onCollapsedSettled 缩窗。
-        if (expand) updateCapsuleWindowBounds(expanding = true)
+        // [Eta-Fork] 展开与收起都“立即”改窗口尺寸/位置，与内容动画同时开始；
+        // 原逻辑只在展开时立即改、收起要等内容动画结束 onCollapsedSettled 才改，会形成
+        // “先在居中大窗口缩小内容、再整窗跳到左上”的两段式抖动。抛弃时恢复原来的 if (expand) 分支。
+        if (AgentOverlayForkLayout.ENABLED) {
+            updateCapsuleWindowBounds(expanding = expand)
+        } else if (expand) {
+            updateCapsuleWindowBounds(expanding = true)
+        }
         capsuleExpanded.value = expand
     }
 
     private fun onCapsuleCollapsedSettled() {
         if (!capsuleExpanded.value) {
             VirtualDisplayController.setStageExpanded(false)
-            updateCapsuleWindowBounds(expanding = false)
+            // [Eta-Fork] 收起时窗口已在 toggleCapsule 里立即缩小/归位，这里不再重复缩窗，避免多一次布局。
+            if (!AgentOverlayForkLayout.ENABLED) {
+                updateCapsuleWindowBounds(expanding = false)
+            }
         }
     }
 
