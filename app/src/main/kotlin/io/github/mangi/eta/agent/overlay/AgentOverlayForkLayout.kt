@@ -25,17 +25,26 @@ internal object AgentOverlayForkLayout {
     /** 收起态上边缘（dp）：比时间上缘 63px 高一点，不贴 0。 */
     const val COLLAPSED_TOP_DP = 9
 
-    /** 收起态：贴顶栏左侧，用 START 重力 + 固定绝对坐标（inset 已在窗口创建时固定放开，这里不再动）。 */
+    /** 收起态：贴顶栏左侧，用 START 重力 + 固定绝对坐标。 */
     fun applyCollapsed(lp: WindowManager.LayoutParams, leftPx: Int, topPx: Int) {
         lp.gravity = Gravity.TOP or Gravity.START
         lp.x = leftPx
         lp.y = topPx
     }
 
-    /** 展开态：居中，贴状态栏下方；坐标同样按屏幕绝对原点算（inset 已在窗口创建时固定放开）。 */
-    fun applyExpanded(lp: WindowManager.LayoutParams, statusBarHeightPx: Int) {
-        lp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        lp.x = 0
+    /**
+     * 展开态：居中、贴状态栏下方。
+     * gravity 恒用 START（不切 CENTER_HORIZONTAL），改用屏幕绝对 x 手动居中，
+     * 避免 gravity 语义在收/展间切换引发 WindowManager 两阶段重排（表现为位置抖动）。
+     */
+    fun applyExpanded(
+        lp: WindowManager.LayoutParams,
+        statusBarHeightPx: Int,
+        screenWidthPx: Int,
+        expandedWidthPx: Int,
+    ) {
+        lp.gravity = Gravity.TOP or Gravity.START
+        lp.x = ((screenWidthPx - expandedWidthPx) / 2).coerceAtLeast(0)
         lp.y = statusBarHeightPx
     }
 

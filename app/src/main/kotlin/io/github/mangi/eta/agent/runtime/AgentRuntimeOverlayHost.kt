@@ -372,7 +372,11 @@ internal class AgentRuntimeOverlayHost(
         val height = dpToPx(heightDp)
         // [Eta-Fork] 位置与尺寸一次更新，避免先迁位再改尺寸造成闪烁。
         if (AgentOverlayForkLayout.ENABLED) {
-            applyForkCapsulePosition(lp, expanding)
+            applyForkCapsulePosition(lp, expanding, width)
+            android.util.Log.w(
+                "EtaCapsuleDbg",
+                "setSize exp=$expanding w=${width}px h=${height}px x=${lp.x} y=${lp.y} grav=${lp.gravity} t=${System.currentTimeMillis()}",
+            )
         }
         if (lp.width == width && lp.height == height) {
             // 尺寸未变但位置可能因展开/收起而变，仍需刷新一次。
@@ -479,9 +483,10 @@ internal class AgentRuntimeOverlayHost(
         }
 
     /** [Eta-Fork] 按展开状态把胶囊窗口定位到“左上角收起”或“居中展开”。 */
-    private fun applyForkCapsulePosition(lp: WindowManager.LayoutParams, expanding: Boolean) {
+    private fun applyForkCapsulePosition(lp: WindowManager.LayoutParams, expanding: Boolean, targetWidthPx: Int = lp.width) {
         if (expanding) {
-            AgentOverlayForkLayout.applyExpanded(lp, statusBarHeightPx())
+            val screenWidthPx = serviceContext.resources.displayMetrics.widthPixels
+            AgentOverlayForkLayout.applyExpanded(lp, statusBarHeightPx(), screenWidthPx, targetWidthPx)
         } else {
             AgentOverlayForkLayout.applyCollapsed(
                 lp,
