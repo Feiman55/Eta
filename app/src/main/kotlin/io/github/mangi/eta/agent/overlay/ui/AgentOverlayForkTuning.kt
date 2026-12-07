@@ -17,12 +17,4 @@ internal object AgentOverlayForkTuning {
      * 上游原值为 0.95f。
      */
     const val CAPSULE_BG_ALPHA = 0.3f
-
-    /**
-     * [Eta-Fork] 虚拟屏装裱衬底不透明度（0f~1f，0.3f = 不透明度 30% / 透明度 70%）。
-     *
-     * 缩起态微缩镜与展开态画布共用此衬底色（surfaceContainerHigh），统一取值保证视觉一致；
-     * 帧图与按钮底色（StagePillButton）为独立层，不受影响。上游原为完全不透明（无 alpha 修饰）。
-     */
-    const val CANVAS_MATTE_ALPHA = 0.3f
 }

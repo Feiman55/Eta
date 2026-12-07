@@ -93,7 +93,7 @@ internal fun VirtualDisplayMicroLens(
                 scaleY = scale
             }
             .clip(lensShape)
-            .background(MiuixTheme.colorScheme.surfaceContainerHigh.copy(alpha = AgentOverlayForkTuning.CANVAS_MATTE_ALPHA))
+            .background(MiuixTheme.colorScheme.surfaceContainerHigh)
             .border(width = 0.85.dp, color = borderColor, shape = lensShape),
         contentAlignment = Alignment.Center,
     ) {
@@ -168,7 +168,7 @@ internal fun VirtualDisplayStageSection(
                 .height(StageCanvasHeight)
                 .aspectRatio(snapshot.aspectRatio, matchHeightConstraintsFirst = true)
                 .clip(frameShape)
-                .background(MiuixTheme.colorScheme.surfaceContainerHigh.copy(alpha = AgentOverlayForkTuning.CANVAS_MATTE_ALPHA))
+                .background(MiuixTheme.colorScheme.surfaceContainerHigh)
                 .border(width = 0.75.dp, color = borderColor, shape = frameShape)
                 .pointerInput(snapshot.displayId, snapshot.userControlling, isPaused) {
                     val touchSlopPx = viewConfiguration.touchSlop
