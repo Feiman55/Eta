@@ -10,6 +10,8 @@
     <string name="execution_action_stop">停止</string>
     <string name="execution_chip_running">操作中</string>
     <string name="execution_chip_answering">回答中</string>
+    <!-- [Eta-Fork] GUI 触摸操作期间的流体云状态文案；抛弃本功能时删除此行 -->
+    <string name="execution_chip_touching">触摸中</string>
     <string name="execution_bg_cmd_channel">后台命令结果</string>
     <string name="execution_bg_cmd_completed">后台命令已完成</string>
     <string name="execution_bg_cmd_timed_out">后台命令已超时</string>
