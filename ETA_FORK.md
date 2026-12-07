@@ -3,6 +3,8 @@
 > 本文件由 Agent 基于仓库**实际状态**勘察生成（非凭记忆），用于上下文丢失、换设备或长期维护时快速定位每处定制。
 >
 > 生成时快照：分支 `local/voice-tile`，领先上游 26 个提交、44 个差异文件、落后 0 个。
+>
+> 后续增量：`9f62eb4`（第二节 8 流体云接管 GUI 状态），文档随之更新。
 
 ---
 
@@ -173,7 +175,27 @@
   - `EtaAssistantComposer.kt`、`EtaVoicePanel.kt`：`continuousDialogue` 透传 + `voiceMode` 判定（`5acb9d5`）
 - 抛弃：`git revert 5acb9d5 af6320f3`
 
-### 8. 已回退的尝试（历史记录，当前无效果）
+### 8. GUI 期间由系统流体云接管状态显示
+
+**目标**：GUI/虚拟屏操作期间屏幕顶部只留系统流体云（显示"触摸中"），不再显示自绘收起态胶囊；点流体云"查看"展开虚拟屏画布，点画布上方收起后移除浮层只剩流体云。**无流体云权限时行为完全不变**（自绘胶囊照常、点上方缩回小条）。
+
+- 提交：`9f62eb4`（7 文件 +144/−6，单提交功能，可整体 revert）
+- 开关集中：`agent/overlay/AgentOverlayForkTuning.kt`
+  - `FLUID_CLOUD_DRIVES_GUI`（总开关，置 false 即恢复现状）
+  - `fluidCloudCurrentlyActive`（运行时标志：当前是否流体云驱动 GUI）
+- 改动：
+  - `AgentExecutionService.kt`：GUI 期间流体云"查看"的 `PendingIntent` 由打开 MainActivity 改为 `getService(ACTION_EXPAND_CANVAS)`；`shortText()` 对 GUI 工具显示"触摸中"（新增 `toolShortText()`，非 GUI 工具仍"操作中"）
+  - `AgentRuntimeService.kt`：`suppressLiveUpdate` 改为流体云驱动时不压制；新增 `ACTION_EXPAND_CANVAS` 接收端、`hasActiveGuiControl()`、`fluidCloudCanBePromoted()`（用 `POST_PROMOTED_NOTIFICATIONS` 权限判断，而非 36.1+ 的 `canPostPromotedNotifications()`，避免低版本崩溃）
+  - `AgentRuntimeOverlayHost.kt`：新增 `setFluidCloudDriving()`/`expandForFluidCloud()`/`isCapsuleExpanded`；`ensureOverlayVisible` 流体云驱动时不显示收起态；`onCapsuleCollapsedSettled` 收起终点改为移除浮层
+  - 三语言 `execution_service.xml`：新增 `execution_chip_touching`（触摸中/觸摸中/Touching）
+- 关键设计：
+  - 显隐判断统一到 `hasActiveGuiControl()`（避免 `ensureOverlayVisible` 与 `publishExecutionState` 判断不一致导致双胶囊）
+  - "查看"入口用运行时标志决定指向：GUI 且流体云可用 → 展开画布；否则 → 打开 MainActivity
+  - 流体云不可用（无权限/通知关闭/旧系统）时 `fluidCloudDrives=false`，全程走原逻辑
+- 验证前提（本机）：Android 17、targetSdk/compileSdk 37、`POST_PROMOTED_NOTIFICATIONS` 已授予。属纯静态审查后编译验证（本地无 JDK，靠云端 CI 出包），运行时表现需装机实测。
+- 抛弃：`git revert 9f62eb4`；或临时只关功能把 `FLUID_CLOUD_DRIVES_GUI` 置 `false`
+
+### 9. 已回退的尝试（历史记录，当前无效果）
 
 | 提交 | 内容 | 当前状态 |
 |---|---|---|
@@ -285,6 +307,7 @@ git push --force-with-lease origin HEAD:local/voice-tile
 | 7 | 功能 | 单次唤醒内连续对话 | `af6320f3` | 3 文件 +68/−5 | 干净（连 `5acb9d5`） |
 | 8 | 功能 | 续听复用首轮语音输入界面 | `5acb9d5` | 4 文件 +17/−1 | 干净（连 `af6320f3`） |
 | 9 | 功能 | 解锁唤醒桥改瞬时销毁（锁屏不变，见 6.3） | `74f0bea` | 1 文件 +8/−2 | 干净 |
+| 10 | 功能 | GUI 期间流体云接管状态显示（见第二节 8） | `9f62eb4` | 7 文件 +144/−6 | 干净（自带总开关） |
 | — | 工程 | CI 自编译构建工作流 | `d42b1aec` | 1 文件 +4/−1 | 干净 |
 | — | 工程 | CI run-name 显示提交说明 | `f89592ea` | 1 文件 +26 | 干净 |
 | — | 文档 | ETA_FORK 初版 | `f06b318e` | 1 文件 +163 | 冲突（被 `c38bd202` 改） |
@@ -337,6 +360,9 @@ git revert 0286d718 5acb9d5 af6320f3 14759748 6d41e2b6 f89592ea 847c0e4b \
 ```
 实测：43 文件 +32 / −2110，代码部分与 fork 起点 `33be031` 完全一致，
 仅 `ETA_FORK.md` 残留（该文件由各文档提交维护，清空时手工删除即可）。
+
+> 注：上列清空命令为历史实测快照，尚未包含后续新增的 `9f62eb4`（流体云接管，第二节 8）。
+> 按"新提交放最前"规则，实际清空时把 `9f62eb4` 加到列表最前并重新实测。
 
 注意 `5c5b512e` / `e768878f` 这两笔去 overlay 的实验已由 `ccd7b27b` 回退，
 把它们放在列表末尾（先 revert 功能提交、再 revert 这两笔实验）可避免冲突。
