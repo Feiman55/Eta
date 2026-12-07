@@ -1,0 +1,320 @@
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/agent/overlay/AgentOverlayForkTuning.kt b/app/src/main/kotlin/io/github/mangi/eta/agent/overlay/AgentOverlayForkTuning.kt
+new file mode 100644
+index 0000000..8aede91
+--- /dev/null
++++ b/app/src/main/kotlin/io/github/mangi/eta/agent/overlay/AgentOverlayForkTuning.kt
+@@ -0,0 +1,26 @@
++package io.github.mangi.eta.agent.overlay
++
++/**
++ * [Eta-Fork] Agent 浮层 / 系统流体云协同的本地定制开关集中定义。
++ *
++ * 所有 fork 侧新增开关与运行时标志只放在本文件，业务代码中仅保留对这里常量/标志的引用。
++ * 这样上游 rebase 时冲突集中、抛弃时只需把总开关置 false 或删除本文件并还原引用即可整体回退。
++ */
++internal object AgentOverlayForkTuning {
++
++    /**
++     * [Eta-Fork] 总开关：GUI / 虚拟屏期间由系统流体云接管状态显示，隐藏自绘收起态胶囊；
++     * 流体云的“查看”改为展开虚拟屏画布，画布点上方收回后移除浮层、只剩流体云。
++     *
++     * 置 false 即完全回到上游现状：流体云被 GUI 压掉、自绘胶囊照常显示。
++     */
++    const val FLUID_CLOUD_DRIVES_GUI = true
++
++    /**
++     * [Eta-Fork] 运行时标志：当前是否处于“流体云驱动 GUI”状态。
++     * 由 AgentRuntimeService 在发布执行状态时更新，浮层据此决定是否显示收起态胶囊、收起终点如何走。
++     * 仅进程内有效，不持久化。
++     */
++    @Volatile
++    var fluidCloudCurrentlyActive: Boolean = false
++}
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/agent/runtime/AgentExecutionService.kt b/app/src/main/kotlin/io/github/mangi/eta/agent/runtime/AgentExecutionService.kt
+index 2bbc2ef..e98d9b7 100644
+--- a/app/src/main/kotlin/io/github/mangi/eta/agent/runtime/AgentExecutionService.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/agent/runtime/AgentExecutionService.kt
+@@ -13,8 +13,10 @@ import android.os.Handler
+ import android.os.IBinder
+ import android.os.Looper
+ import io.github.mangi.eta.R
++import io.github.mangi.eta.agent.overlay.AgentOverlayForkTuning
+ import io.github.mangi.eta.agent.overlay.AgentOverlayStatus
+ import io.github.mangi.eta.agent.overlay.localizedText
++import io.github.mangi.eta.agent.tool.AgentToolRequirements
+ import io.github.mangi.eta.core.AndroidAgentLogger
+ import io.github.mangi.eta.core.safeLogType
+ import io.github.mangi.eta.ui.MainActivity
+@@ -111,10 +113,21 @@ internal class AgentExecutionService : Service() {
+                     }
+                 }
+             }
+-        val open = PendingIntent.getActivity(
+-            this, 0, openIntent,
+-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+-        )
++        // [Eta-Fork] GUI 期间流体云“查看”改为发展开画布；非 GUI / 无流体云仍打开 MainActivity。抛弃时回到只构造 open。
++        val open: PendingIntent = if (AgentOverlayForkTuning.FLUID_CLOUD_DRIVES_GUI &&
++            AgentOverlayForkTuning.fluidCloudCurrentlyActive
++        ) {
++            PendingIntent.getService(
++                this, 0,
++                Intent(this, AgentRuntimeService::class.java).setAction(AgentRuntimeService.ACTION_EXPAND_CANVAS),
++                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
++            )
++        } else {
++            PendingIntent.getActivity(
++                this, 0, openIntent,
++                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
++            )
++        }
+         val stop = PendingIntent.getService(
+             this, 1, Intent(this, AgentExecutionService::class.java).setAction(ACTION_STOP),
+             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+@@ -161,13 +174,25 @@ internal class AgentExecutionService : Service() {
+ 
+     /** 状态栏胶囊约 7 个字符可完整显示；更长时只取动作，具体目标留在应用内。 */
+     private fun AgentOverlayStatus.shortText(): String = when (this) {
+-        is AgentOverlayStatus.RunningTool, is AgentOverlayStatus.HostedToolRunning -> getString(R.string.execution_chip_running)
++        is AgentOverlayStatus.RunningTool -> toolShortText(name)
++        is AgentOverlayStatus.HostedToolRunning -> toolShortText(name)
+         AgentOverlayStatus.Paused -> getString(R.string.overlay_paused)
+         AgentOverlayStatus.Stopping -> getString(R.string.overlay_stopping)
+         AgentOverlayStatus.GeneratingAnswer -> getString(R.string.execution_chip_answering)
+         else -> getString(R.string.overlay_reasoning)
+     }
+ 
++    // [Eta-Fork] GUI 触摸工具显示“触摸中”，其余工具仍是“操作中”；自绘浮层 localizedText 不受影响。
++    // 抛弃本功能时：把上面 RunningTool/HostedToolRunning 两个分支还原为 getString(R.string.execution_chip_running)，删除本函数。
++    private fun toolShortText(name: String): String =
++        if (AgentOverlayForkTuning.FLUID_CLOUD_DRIVES_GUI &&
++            AgentToolRequirements.requiresGuiControl(name)
++        ) {
++            getString(R.string.execution_chip_touching)
++        } else {
++            getString(R.string.execution_chip_running)
++        }
++
+     companion object {
+         private const val CHANNEL = "eta_execution"
+         private const val NOTIFICATION_ID = 1107
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/agent/runtime/AgentRuntimeOverlayHost.kt b/app/src/main/kotlin/io/github/mangi/eta/agent/runtime/AgentRuntimeOverlayHost.kt
+index d2036b5..9c9275c 100644
+--- a/app/src/main/kotlin/io/github/mangi/eta/agent/runtime/AgentRuntimeOverlayHost.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/agent/runtime/AgentRuntimeOverlayHost.kt
+@@ -27,6 +27,7 @@ import androidx.savedstate.SavedStateRegistryOwner
+ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+ import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
+ import io.github.mangi.eta.agent.overlay.AgentOverlayClearance
++import io.github.mangi.eta.agent.overlay.AgentOverlayForkTuning
+ import io.github.mangi.eta.agent.overlay.AgentOverlayState
+ import io.github.mangi.eta.agent.overlay.ui.AgentOverlayCapsule
+ import io.github.mangi.eta.agent.overlay.ui.AgentOverlayGlow
+@@ -75,6 +76,8 @@ internal class AgentRuntimeOverlayHost(
+     private val virtualDisplayState = mutableStateOf(VirtualDisplaySnapshot.Inactive)
+     private val capsuleExpanded = mutableStateOf(false)
+     private val capsuleSupplementFocusable = mutableStateOf(false)
++    /** [Eta-Fork] 流体云驱动 GUI 期间为 true：收起态浮层不显示，收起后移除浮层只剩流体云。 */
++    private var fluidCloudDriving = false
+     /** Agent 手势穿过胶囊时为 true：窗口不可触摸，胶囊淡出让路。 */
+     private val capsuleYielded = mutableStateOf(false)
+     private val restoreCapsule = Runnable { setCapsuleYielded(false) }
+@@ -114,6 +117,10 @@ internal class AgentRuntimeOverlayHost(
+     val isCapsuleVisible: Boolean
+         get() = capsuleView != null
+ 
++    /** [Eta-Fork] 胶囊当前是否处于展开态；供流体云显隐策略判断。 */
++    val isCapsuleExpanded: Boolean
++        get() = capsuleExpanded.value
++
+     val isResultCardVisible: Boolean
+         get() = resultCardView != null
+ 
+@@ -141,6 +148,26 @@ internal class AgentRuntimeOverlayHost(
+         capsuleExpanded.value = false
+     }
+ 
++    /** [Eta-Fork] 由 AgentRuntimeService 投影“流体云是否驱动 GUI”，控制收起态显隐与收起终点。 */
++    fun setFluidCloudDriving(active: Boolean) {
++        if (fluidCloudDriving == active) return
++        fluidCloudDriving = active
++        if (active && !capsuleExpanded.value) {
++            // 切到流体云驱动且未展开：移除收起态浮层，屏幕只留流体云；展开态则不打扰用户。
++            mainHandler.post { removeAmbientWindows() }
++        }
++    }
++
++    /** [Eta-Fork] 流体云“查看”点击时调用：确保浮层存在并直接展开画布/控制面板。 */
++    fun expandForFluidCloud() {
++        if (!AgentOverlayForkTuning.FLUID_CLOUD_DRIVES_GUI) return
++        mainHandler.post {
++            if (capsuleView == null) showAmbient()
++            if (capsuleView == null) return@post
++            if (!capsuleExpanded.value) toggleCapsule()
++        }
++    }
++
+     fun setKeepScreenOn(enabled: Boolean) {
+         capsuleView?.keepScreenOn = enabled
+     }
+@@ -338,6 +365,11 @@ internal class AgentRuntimeOverlayHost(
+ 
+     private fun onCapsuleCollapsedSettled() {
+         if (!capsuleExpanded.value) {
++            // [Eta-Fork] 流体云驱动模式下收起即移除浮层，回到只剩流体云；非流体云维持原有缩窗行为。
++            if (AgentOverlayForkTuning.FLUID_CLOUD_DRIVES_GUI && fluidCloudDriving) {
++                removeAmbientWindows()
++                return
++            }
+             VirtualDisplayController.setStageExpanded(false)
+             updateCapsuleWindowBounds(expanding = false)
+         }
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/agent/runtime/AgentRuntimeService.kt b/app/src/main/kotlin/io/github/mangi/eta/agent/runtime/AgentRuntimeService.kt
+index 1a2012a..8161fe2 100644
+--- a/app/src/main/kotlin/io/github/mangi/eta/agent/runtime/AgentRuntimeService.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/agent/runtime/AgentRuntimeService.kt
+@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.runtime
+ import java.util.concurrent.Executors
+ import java.util.concurrent.RejectedExecutionException
+ import android.annotation.SuppressLint
++import android.app.NotificationManager
+ import android.app.Service
+ import android.app.ActivityOptions
+ import android.app.PendingIntent
+@@ -31,6 +32,7 @@ import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
+ import io.github.mangi.eta.agent.device.RootAccess
+ import io.github.mangi.eta.agent.media.AgentImageCodec
+ import io.github.mangi.eta.agent.overlay.AgentHapticFeedback
++import io.github.mangi.eta.agent.overlay.AgentOverlayForkTuning
+ import io.github.mangi.eta.agent.overlay.AgentOverlayPhase
+ import io.github.mangi.eta.agent.overlay.AgentOverlayState
+ import io.github.mangi.eta.agent.overlay.AgentOverlayStatus
+@@ -141,6 +143,14 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
+     }
+ 
+     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
++        // [Eta-Fork] 流体云“查看”发展开画布：fluidCloudCurrentlyActive 时由浮层展开；否则维持原 KEEP_ALIVE 逻辑。
++        if (intent?.action == ACTION_EXPAND_CANVAS) {
++            // 仅在仍有活跃任务时展开，避免任务已结束、通知残留时弹出空画布。
++            if (AgentOverlayForkTuning.FLUID_CLOUD_DRIVES_GUI && runs.all().isNotEmpty()) {
++                mainHandler.post { overlayHost.expandForFluidCloud() }
++            }
++            return START_NOT_STICKY
++        }
+         if (intent?.action != ACTION_KEEP_ALIVE || runs.all().isEmpty()) {
+             stopSelf(startId)
+         }
+@@ -971,9 +981,26 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
+     }
+ 
+     private fun ensureOverlayVisible() {
++        // [Eta-Fork] 流体云可用且正在 GUI 操作时，不显示收起态浮层（屏幕只留流体云）；
++        // 点“查看”时由 expandForFluidCloud 临时创建并展开。判断自包含，不依赖 publishExecutionState 的调用顺序。
++        if (AgentOverlayForkTuning.FLUID_CLOUD_DRIVES_GUI &&
++            fluidCloudCanBePromoted() && hasActiveGuiControl() &&
++            !overlayHost.isCapsuleExpanded
++        ) {
++            overlayHost.removeAmbientWindows()
++            return
++        }
+         overlayHost.showAmbient()
+     }
+ 
++    /** [Eta-Fork] 当前是否有 Agent 持有 GUI 控制权（正在操作前台 App 或虚拟屏）。 */
++    private fun hasActiveGuiControl(): Boolean {
++        val guiState = guiControl.state.value
++        return guiState.ownerRunId?.let { id ->
++            runs.get(id)?.let { !it.session.isTerminal }
++        } == true || overlayHost.virtualDisplayActive
++    }
++
+     private fun syncActiveRunOverlayVisibility(run: RuntimeRunRegistry.Run?) {
+         if (AgentOverlayVisibilityPolicy.shouldSuppressOverlayInEtaUi(
+                 handoffSource = run?.request?.handoff?.source,
+@@ -1087,6 +1114,14 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
+         val guiOverlayActive = overlayHost.isCapsuleVisible ||
+             (owner != null && !owner.session.isTerminal) ||
+             overlayHost.virtualDisplayActive
++        // [Eta-Fork] 流体云可用性 + GUI 期间由流体云接管：可用则 GUI 时不压流体云、隐藏自绘收起态胶囊。
++        // 流体云不可用（无权限/旧系统）时 fluidCloudDrives=false，行为完全回到现状。
++        val fluidCloudAvailable = fluidCloudCanBePromoted()
++        // 用 hasActiveGuiControl() 而非 guiOverlayActive，与 ensureOverlayVisible 的判断保持一致，避免“流体云+自绘胶囊”双显。
++        val fluidCloudDrives = AgentOverlayForkTuning.FLUID_CLOUD_DRIVES_GUI &&
++            fluidCloudAvailable && hasActiveGuiControl() && !allActiveRunsSilent
++        AgentOverlayForkTuning.fluidCloudCurrentlyActive = fluidCloudDrives
++        overlayHost.setFluidCloudDriving(fluidCloudDrives)
+         AgentExecutionService.updateRunStatus(
+             this,
+             if (allActiveRunsSilent) null else status,
+@@ -1095,10 +1130,22 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
+             archivedSource = archive?.first.orEmpty(),
+             archivedKey = archive?.second.orEmpty(),
+             startedAtEpochMs = targetRun?.startedAtEpochMs ?: 0L,
+-            suppressLiveUpdate = guiOverlayActive || allActiveRunsSilent,
++            suppressLiveUpdate = (guiOverlayActive || allActiveRunsSilent) && !fluidCloudDrives,
+         )
+     }
+ 
++    /**
++     * [Eta-Fork] 流体云（Promoted Ongoing Notification）当前是否可用；抛弃本功能时删除。
++     * 以“用户是否授予 POST_PROMOTED_NOTIFICATIONS + 通知总开关”为依据，正好对应“有没有给流体云权限”；
++     * 用权限字符串检查而非高版本 API（canPostPromotedNotifications 仅 36.1+），避免低版本 NoSuchMethodError。
++     */
++    private fun fluidCloudCanBePromoted(): Boolean {
++        val nm = getSystemService(NotificationManager::class.java) ?: return false
++        if (!nm.areNotificationsEnabled()) return false
++        return checkSelfPermission("android.permission.POST_PROMOTED_NOTIFICATIONS") ==
++            android.content.pm.PackageManager.PERMISSION_GRANTED
++    }
++
+     private fun isSilentScheduledRun(request: AgentRuntimeWire.RunRequest): Boolean {
+         val handoff = request.handoff ?: return false
+         if (handoff.source != AgentRuntimeWire.SCHEDULED_TASK_HANDOFF_SOURCE) return false
+@@ -1251,6 +1298,8 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
+         }
+ 
+         private const val ACTION_KEEP_ALIVE = "io.github.mangi.eta.agent.runtime.KEEP_ALIVE"
++        // [Eta-Fork] 流体云“查看”点击时发展开虚拟屏画布；抛弃本功能时删除此常量及相关分支。
++        internal const val ACTION_EXPAND_CANVAS = "io.github.mangi.eta.agent.runtime.EXPAND_CANVAS"
+         private const val WAKE_LOCK_TAG = "Eta:AgentRun"
+         private const val LEGACY_STOPPED_ERROR = "已停止"
+         private const val SYNTHETIC_STOPPED_ERROR = "eta_status:stopped"
+diff --git a/app/src/main/res/values-b+zh+Hans/execution_service.xml b/app/src/main/res/values-b+zh+Hans/execution_service.xml
+index 6f19ca5..c2a0135 100644
+--- a/app/src/main/res/values-b+zh+Hans/execution_service.xml
++++ b/app/src/main/res/values-b+zh+Hans/execution_service.xml
+@@ -10,6 +10,8 @@
+     <string name="execution_action_stop">停止</string>
+     <string name="execution_chip_running">操作中</string>
+     <string name="execution_chip_answering">回答中</string>
++    <!-- [Eta-Fork] GUI 触摸操作期间的流体云状态文案；抛弃本功能时删除此行 -->
++    <string name="execution_chip_touching">触摸中</string>
+     <string name="execution_bg_cmd_channel">后台命令结果</string>
+     <string name="execution_bg_cmd_completed">后台命令已完成</string>
+     <string name="execution_bg_cmd_timed_out">后台命令已超时</string>
+diff --git a/app/src/main/res/values-b+zh+Hant/execution_service.xml b/app/src/main/res/values-b+zh+Hant/execution_service.xml
+index 1047729..85597ad 100644
+--- a/app/src/main/res/values-b+zh+Hant/execution_service.xml
++++ b/app/src/main/res/values-b+zh+Hant/execution_service.xml
+@@ -10,6 +10,8 @@
+     <string name="execution_action_stop">停止</string>
+     <string name="execution_chip_running">操作中</string>
+     <string name="execution_chip_answering">回答中</string>
++    <!-- [Eta-Fork] GUI 觸控操作期间的流体云状态文案；抛弃本功能时删除此行 -->
++    <string name="execution_chip_touching">觸摸中</string>
+     <string name="execution_bg_cmd_channel">背景指令結果</string>
+     <string name="execution_bg_cmd_completed">背景指令已完成</string>
+     <string name="execution_bg_cmd_timed_out">背景指令已逾時</string>
+diff --git a/app/src/main/res/values/execution_service.xml b/app/src/main/res/values/execution_service.xml
+index 76179ca..7c6d611 100644
+--- a/app/src/main/res/values/execution_service.xml
++++ b/app/src/main/res/values/execution_service.xml
+@@ -11,6 +11,8 @@
+     <string name="execution_action_stop">Stop</string>
+     <string name="execution_chip_running">Working</string>
+     <string name="execution_chip_answering">Answering</string>
++    <!-- [Eta-Fork] Fluid-cloud status text during GUI touch operations; remove when reverting -->
++    <string name="execution_chip_touching">Touching</string>
+     <string name="execution_bg_cmd_channel">Background command results</string>
+     <string name="execution_bg_cmd_completed">Background command completed</string>
+     <string name="execution_bg_cmd_timed_out">Background command timed out</string>

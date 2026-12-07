@@ -4,7 +4,7 @@
 >
 > 生成时快照：分支 `local/voice-tile`，领先上游 26 个提交、44 个差异文件、落后 0 个。
 >
-> 后续增量：`9f62eb4`（第二节 8 流体云接管 GUI 状态），文档随之更新。
+> 后续增量：`9f62eb4`（第二节 8 流体云接管 GUI 状态）——**该功能已整体回退，代码回到 `333bb77`，仅在本文件与 `docs/patches/fluid-cloud-gui-9f62eb4.patch` 保留记录供复用**。
 
 ---
 
@@ -175,25 +175,95 @@
   - `EtaAssistantComposer.kt`、`EtaVoicePanel.kt`：`continuousDialogue` 透传 + `voiceMode` 判定（`5acb9d5`）
 - 抛弃：`git revert 5acb9d5 af6320f3`
 
-### 8. GUI 期间由系统流体云接管状态显示
+### 8. GUI 期间由系统流体云接管状态显示（已回退，仅留记录供复用）
+
+> **现状：本功能已从代码整体回退（源码回到 `333bb77` 状态）。本节保留完整实现方法与代码，需要时按"复用步骤"重新贴回即可。**
 
 **目标**：GUI/虚拟屏操作期间屏幕顶部只留系统流体云（显示"触摸中"），不再显示自绘收起态胶囊；点流体云"查看"展开虚拟屏画布，点画布上方收起后移除浮层只剩流体云。**无流体云权限时行为完全不变**（自绘胶囊照常、点上方缩回小条）。
 
-- 提交：`9f62eb4`（7 文件 +144/−6，单提交功能，可整体 revert）
-- 开关集中：`agent/overlay/AgentOverlayForkTuning.kt`
-  - `FLUID_CLOUD_DRIVES_GUI`（总开关，置 false 即恢复现状）
-  - `fluidCloudCurrentlyActive`（运行时标志：当前是否流体云驱动 GUI）
-- 改动：
-  - `AgentExecutionService.kt`：GUI 期间流体云"查看"的 `PendingIntent` 由打开 MainActivity 改为 `getService(ACTION_EXPAND_CANVAS)`；`shortText()` 对 GUI 工具显示"触摸中"（新增 `toolShortText()`，非 GUI 工具仍"操作中"）
-  - `AgentRuntimeService.kt`：`suppressLiveUpdate` 改为流体云驱动时不压制；新增 `ACTION_EXPAND_CANVAS` 接收端、`hasActiveGuiControl()`、`fluidCloudCanBePromoted()`（用 `POST_PROMOTED_NOTIFICATIONS` 权限判断，而非 36.1+ 的 `canPostPromotedNotifications()`，避免低版本崩溃）
-  - `AgentRuntimeOverlayHost.kt`：新增 `setFluidCloudDriving()`/`expandForFluidCloud()`/`isCapsuleExpanded`；`ensureOverlayVisible` 流体云驱动时不显示收起态；`onCapsuleCollapsedSettled` 收起终点改为移除浮层
-  - 三语言 `execution_service.xml`：新增 `execution_chip_touching`（触摸中/觸摸中/Touching）
-- 关键设计：
-  - 显隐判断统一到 `hasActiveGuiControl()`（避免 `ensureOverlayVisible` 与 `publishExecutionState` 判断不一致导致双胶囊）
-  - "查看"入口用运行时标志决定指向：GUI 且流体云可用 → 展开画布；否则 → 打开 MainActivity
-  - 流体云不可用（无权限/通知关闭/旧系统）时 `fluidCloudDrives=false`，全程走原逻辑
-- 验证前提（本机）：Android 17、targetSdk/compileSdk 37、`POST_PROMOTED_NOTIFICATIONS` 已授予。属纯静态审查后编译验证（本地无 JDK，靠云端 CI 出包），运行时表现需装机实测。
-- 抛弃：`git revert 9f62eb4`；或临时只关功能把 `FLUID_CLOUD_DRIVES_GUI` 置 `false`
+**完整 patch**：`docs/patches/fluid-cloud-gui-9f62eb4.patch`（对应提交 `9f62eb4`，7 文件 +144/−6）
+
+**复用步骤**（任选其一）：
+```bash
+# 方式一：直接打补丁（在 333bb77 基线上）
+git apply docs/patches/fluid-cloud-gui-9f62eb4.patch
+# 方式二：若历史还在，直接捡提交
+git cherry-pick 9f62eb4
+```
+打完会新增 1 个文件、改 6 个文件。三处 `execution_chip_touching` 文案若冲突需手动补。
+
+**文件级改动位置与方法**：
+
+1. 新增 `agent/overlay/AgentOverlayForkTuning.kt`（开关集中，约 26 行）
+   - `const val FLUID_CLOUD_DRIVES_GUI = true`（总开关）
+   - `@Volatile var fluidCloudCurrentlyActive = false`（运行时标志）
+
+2. `agent/runtime/AgentExecutionService.kt`
+   - import 增加 `AgentOverlayForkTuning`、`AgentToolRequirements`
+   - `notification()` 里 `open` PendingIntent 改为条件构造：
+     ```kotlin
+     val open: PendingIntent = if (AgentOverlayForkTuning.FLUID_CLOUD_DRIVES_GUI &&
+         AgentOverlayForkTuning.fluidCloudCurrentlyActive
+     ) {
+         PendingIntent.getService(this, 0,
+             Intent(this, AgentRuntimeService::class.java).setAction(AgentRuntimeService.ACTION_EXPAND_CANVAS),
+             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+     } else {
+         PendingIntent.getActivity(this, 0, openIntent,
+             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+     }
+     ```
+   - `shortText()` 的 `RunningTool/HostedToolRunning` 两个分支各改为 `toolShortText(name)`，新增：
+     ```kotlin
+     private fun toolShortText(name: String): String =
+         if (AgentOverlayForkTuning.FLUID_CLOUD_DRIVES_GUI &&
+             AgentToolRequirements.requiresGuiControl(name)
+         ) getString(R.string.execution_chip_touching)
+         else getString(R.string.execution_chip_running)
+     ```
+     （注意：不能写成 `is A, is B ->` 合并分支后访问 `name`，Kotlin 不 smart-cast 会编译失败，必须拆成两个分支。）
+
+3. `agent/runtime/AgentRuntimeService.kt`
+   - import `NotificationManager`、`AgentOverlayForkTuning`
+   - `onStartCommand()` 头部增加 `ACTION_EXPAND_CANVAS` 分支（需 `runs.all().isNotEmpty()` 保护）：
+     ```kotlin
+     if (intent?.action == ACTION_EXPAND_CANVAS) {
+         if (AgentOverlayForkTuning.FLUID_CLOUD_DRIVES_GUI && runs.all().isNotEmpty()) {
+             mainHandler.post { overlayHost.expandForFluidCloud() }
+         }
+         return START_NOT_STICKY
+     }
+     ```
+   - `ensureOverlayVisible()` 头部：流体云驱动且未展开时 `removeAmbientWindows()` 并 return
+   - 新增 `hasActiveGuiControl()`（ownerRunId 活跃 或 虚拟屏激活）
+   - `publishExecutionState()`：算 `fluidCloudDrives = FLUID_CLOUD_DRIVES_GUI && fluidCloudAvailable && hasActiveGuiControl() && !allActiveRunsSilent`；置 `AgentOverlayForkTuning.fluidCloudCurrentlyActive`；调 `overlayHost.setFluidCloudDriving(...)`；`suppressLiveUpdate = (guiOverlayActive || allActiveRunsSilent) && !fluidCloudDrives`
+   - 新增 `fluidCloudCanBePromoted()`：
+     ```kotlin
+     private fun fluidCloudCanBePromoted(): Boolean {
+         val nm = getSystemService(NotificationManager::class.java) ?: return false
+         if (!nm.areNotificationsEnabled()) return false
+         return checkSelfPermission("android.permission.POST_PROMOTED_NOTIFICATIONS") ==
+             android.content.pm.PackageManager.PERMISSION_GRANTED
+     }
+     ```
+     （用权限字符串判断而非 `canPostPromotedNotifications()`，后者 36.1+ 才有，低版本会 NoSuchMethodError。）
+   - companion 增加 `internal const val ACTION_EXPAND_CANVAS = "io.github.mangi.eta.agent.runtime.EXPAND_CANVAS"`
+
+4. `agent/runtime/AgentRuntimeOverlayHost.kt`
+   - 字段 `private var fluidCloudDriving = false`；新增 `val isCapsuleExpanded get() = capsuleExpanded.value`
+   - 新增 `setFluidCloudDriving(active)`：切 true 且未展开时 `removeAmbientWindows()`
+   - 新增 `expandForFluidCloud()`：`showAmbient()` 后 `toggleCapsule()` 展开
+   - `onCapsuleCollapsedSettled()`：流体云驱动时改为 `removeAmbientWindows()` 并 return
+
+5. 三语言 `execution_service.xml`：新增 `execution_chip_touching`（触摸中/觸摸中/Touching）
+
+**关键设计**：
+- 显隐判断统一到 `hasActiveGuiControl()`（`ensureOverlayVisible` 与 `publishExecutionState` 必须一致，否则会"流体云+自绘胶囊"双显）
+- "查看"入口按运行时标志分支：GUI 且流体云可用 → 展开画布；否则 → 打开 MainActivity
+- 流体云不可用（无权限/通知关闭/旧系统）时 `fluidCloudDrives=false`，全程走原逻辑
+- 只改流体云通路，自绘浮层 `localizedText()`、手势避让 `AgentOverlayClearance`、虚拟屏 root/in-process 逻辑均不动
+
+**验证前提（本机）**：Android 17、targetSdk/compileSdk 37、`POST_PROMOTED_NOTIFICATIONS` 已授予（`appops get io.github.mangi.eta.feiman` 为 allow）。编译靠云端 CI，运行时需装机实测。当时构建 run：`47793300283`。
 
 ### 9. 已回退的尝试（历史记录，当前无效果）
 
@@ -307,7 +377,7 @@ git push --force-with-lease origin HEAD:local/voice-tile
 | 7 | 功能 | 单次唤醒内连续对话 | `af6320f3` | 3 文件 +68/−5 | 干净（连 `5acb9d5`） |
 | 8 | 功能 | 续听复用首轮语音输入界面 | `5acb9d5` | 4 文件 +17/−1 | 干净（连 `af6320f3`） |
 | 9 | 功能 | 解锁唤醒桥改瞬时销毁（锁屏不变，见 6.3） | `74f0bea` | 1 文件 +8/−2 | 干净 |
-| 10 | 功能 | GUI 期间流体云接管状态显示（见第二节 8） | `9f62eb4` | 7 文件 +144/−6 | 干净（自带总开关） |
+| 10 | 功能 | GUI 期间流体云接管状态显示（见第二节 8）**已回退**，代码见 `docs/patches/fluid-cloud-gui-9f62eb4.patch` | `9f62eb4` | 7 文件 +144/−6 | 干净（自带总开关） |
 | — | 工程 | CI 自编译构建工作流 | `d42b1aec` | 1 文件 +4/−1 | 干净 |
 | — | 工程 | CI run-name 显示提交说明 | `f89592ea` | 1 文件 +26 | 干净 |
 | — | 文档 | ETA_FORK 初版 | `f06b318e` | 1 文件 +163 | 冲突（被 `c38bd202` 改） |
@@ -361,8 +431,8 @@ git revert 0286d718 5acb9d5 af6320f3 14759748 6d41e2b6 f89592ea 847c0e4b \
 实测：43 文件 +32 / −2110，代码部分与 fork 起点 `33be031` 完全一致，
 仅 `ETA_FORK.md` 残留（该文件由各文档提交维护，清空时手工删除即可）。
 
-> 注：上列清空命令为历史实测快照，尚未包含后续新增的 `9f62eb4`（流体云接管，第二节 8）。
-> 按"新提交放最前"规则，实际清空时把 `9f62eb4` 加到列表最前并重新实测。
+> 注：上列清空命令为历史实测快照。`9f62eb4`（流体云接管，第二节 8）**已回退**，
+> 无需再纳入清空列表；如需重新启用，按第二节 8 用 `git apply docs/patches/fluid-cloud-gui-9f62eb4.patch` 恢复。
 
 注意 `5c5b512e` / `e768878f` 这两笔去 overlay 的实验已由 `ccd7b27b` 回退，
 把它们放在列表末尾（先 revert 功能提交、再 revert 这两笔实验）可避免冲突。
