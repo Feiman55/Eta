@@ -5,6 +5,8 @@
 > 生成时快照：分支 `local/voice-tile`，领先上游 26 个提交、44 个差异文件、落后 0 个。
 >
 > 后续增量：`9f62eb4`（第二节 8 流体云接管 GUI 状态）——**该功能已整体回退，代码回到 `333bb77`，仅在本文件与 `docs/patches/fluid-cloud-gui-9f62eb4.patch` 保留记录供复用**。
+>
+> 后续增量：`0a4ca27`~`f1ba782`（第二节 8b 收起态胶囊移到状态栏左侧，当前启用）——5 个提交合并为一个功能，完整 patch `docs/patches/capsule-topleft-layout.patch`，整体回退见第二节 8b。
 
 ---
 
@@ -265,6 +267,38 @@ git cherry-pick 9f62eb4
 
 **验证前提（本机）**：Android 17、targetSdk/compileSdk 37、`POST_PROMOTED_NOTIFICATIONS` 已授予（`appops get io.github.mangi.eta.feiman` 为 allow）。编译靠云端 CI，运行时需装机实测。当时构建 run：`47793300283`。
 
+### 8b. 收起态胶囊移到状态栏左侧（当前启用）
+
+**目标**：GUI/虚拟屏操作时，收起态胶囊从"顶部居中"改为"状态栏时间右侧、挖孔左侧"的 128dp×68dp 小胶囊；展开态维持上游屏幕居中不变。**仅位置与尺寸定制，无主动动画**。
+
+**这是 5 个提交累积的净效果**（已合并为单一 patch 存档）：
+`0a4ca27`（主体）、`a0bdcad`（inset 上边缘+左移）、`8d6225d`（inset 固定一次）、`470f6d0`（expanded 用 START 手动居中）、`f1ba782`（收起立即改窗）。
+
+**完整 patch**：`docs/patches/capsule-topleft-layout.patch`（222 行，相对 `333bb77` 的净代码差异，已在干净基线 `git apply --check` 验证可复用）
+
+**整体回退（一条命令）**：
+```bash
+git revert f1ba782 470f6d0 8d6225d a0bdcad 0a4ca27   # 新提交在前，逆序
+# 或从 333bb77 干净基线反向应用：
+git apply -R docs/patches/capsule-topleft-layout.patch
+```
+
+**开关急停**：`AgentOverlayForkLayout.ENABLED` 置 `false` 即回到上游居中（无需 revert）。
+
+**改动文件（3 个）**：
+- 新增 `agent/overlay/AgentOverlayForkLayout.kt`：全部常量与布局函数集中（总开关、收起/展开定位、applyInsetsOnce）
+- `agent/runtime/AgentRuntimeOverlayHost.kt`：`capsuleLayoutParams`（创建时固定 inset+定位）、`updateCapsuleWindowBounds`/`setCapsuleWindowSize`（收起态缩到 128dp、位置随展开态切换）、`toggleCapsule`（收展都立即改窗）、`onCapsuleCollapsedSettled`（不重复缩窗）
+- `agent/overlay/ui/AgentOverlayCapsule.kt`：`targetCapsuleWidth` 收起态分支用 104dp 内容宽
+
+**关键数值（本机 1272x2772@560dpi 实测，换设备需重测）**：
+- 窗口：收起 `x=196px y=31px 448x238px`（56dp/9dp/128dp/68dp），展开居中 `x=69px y=141px`
+- 时间右缘 x≈208px、挖孔左缘 x=597px、状态栏高 141px；微缩镜右沿须 ≤597 不进挖孔
+- 上边缘关键坑：非应用窗口默认被状态栏/挖孔 inset 下推约 141px，必须创建时 `setFitInsetsTypes(0)` + cutout ALWAYS（applyInsetsOnce），x/y 才按屏幕绝对原点算
+
+**残留现象（已接受，未再改）**：ColorOS 对 overlay 的 `updateViewLayout` 位置变化自带约 250ms 平滑位移动画（日志 `EtaCapsuleDbg` 证实代码只设一次终值坐标、但窗口位置分帧滑行），表现为收起时"先缩小到中间态、再整体平移到左上"。用户评估可接受，不再处理。彻底消除需改双固定窗口交叉淡入淡出（较大重构）。
+
+**调试残留**：`AgentRuntimeOverlayHost.setCapsuleWindowSize` 内有一条 `Log.w("EtaCapsuleDbg", ...)` 临时日志，抛弃本功能时一并删除。
+
 ### 9. 已回退的尝试（历史记录，当前无效果）
 
 | 提交 | 内容 | 当前状态 |
@@ -378,6 +412,7 @@ git push --force-with-lease origin HEAD:local/voice-tile
 | 8 | 功能 | 续听复用首轮语音输入界面 | `5acb9d5` | 4 文件 +17/−1 | 干净（连 `af6320f3`） |
 | 9 | 功能 | 解锁唤醒桥改瞬时销毁（锁屏不变，见 6.3） | `74f0bea` | 1 文件 +8/−2 | 干净 |
 | 10 | 功能 | GUI 期间流体云接管状态显示（见第二节 8）**已回退**，代码见 `docs/patches/fluid-cloud-gui-9f62eb4.patch` | `9f62eb4` | 7 文件 +144/−6 | 干净（自带总开关） |
+| 11 | 功能 | 收起态胶囊移到状态栏左侧（见第二节 8b，5 提交合并） | `0a4ca27`+`a0bdcad`+`8d6225d`+`470f6d0`+`f1ba782` | 3 文件 +124/−11 | 一条 revert：见 8b；patch `capsule-topleft-layout.patch` |
 | — | 工程 | CI 自编译构建工作流 | `d42b1aec` | 1 文件 +4/−1 | 干净 |
 | — | 工程 | CI run-name 显示提交说明 | `f89592ea` | 1 文件 +26 | 干净 |
 | — | 文档 | ETA_FORK 初版 | `f06b318e` | 1 文件 +163 | 冲突（被 `c38bd202` 改） |
