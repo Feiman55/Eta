@@ -6,6 +6,7 @@ import android.os.PowerManager
 import io.github.mangi.eta.EtaApp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.device.ShizukuAccess
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.runtime.AgentExecutionService
 import io.github.mangi.eta.agent.runtime.archive.AgentExternalArchivePayload
@@ -567,7 +568,7 @@ internal object ScheduledTaskRunner {
         val isLocked = keyguard?.isKeyguardLocked == true
         if (!isLocked) return false
         val virtualDisplayPossible = Prefs.isEnabled(Prefs.Keys.AGENT_VIRTUAL_DISPLAY_ENABLED) &&
-            (RootAccess.isGranted || EtaApp.serviceInstance != null)
+            (RootAccess.isGranted || ShizukuAccess.isGranted || EtaApp.serviceInstance != null)
         return !virtualDisplayPossible
     }
 

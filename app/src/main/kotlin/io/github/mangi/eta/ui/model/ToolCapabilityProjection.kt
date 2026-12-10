@@ -11,10 +11,19 @@ internal fun toolCardRequirement(id: String): LocalToolRequirement {
     return requireNotNull(AgentToolRequirements.find(toolName)) { "Unknown tool card: $id" }
 }
 
-internal fun visibleOnCurrentDevice(id: String, rootGranted: Boolean, colorOs: Boolean): Boolean {
+internal fun visibleOnCurrentDevice(
+    id: String,
+    rootGranted: Boolean,
+    colorOs: Boolean,
+    privilegedShell: Boolean = rootGranted,
+): Boolean {
     val requirement = toolCardRequirement(id)
-    return (rootGranted || requirement.rootRequirement != RootRequirement.REQUIRED) &&
-        (colorOs || !requirement.colorOs)
+    val privilegeOk = when (requirement.rootRequirement) {
+        RootRequirement.REQUIRED -> rootGranted
+        RootRequirement.SHELL -> privilegedShell
+        else -> true
+    }
+    return privilegeOk && (colorOs || !requirement.colorOs)
 }
 
 internal fun actualToolName(id: String): String = when (id) {
@@ -22,9 +31,15 @@ internal fun actualToolName(id: String): String = when (id) {
     else -> id
 }
 
-internal fun projectToolGroups(groups: List<ToolGroupUi>, showAll: Boolean, rootGranted: Boolean, colorOs: Boolean): List<ToolGroupUi> =
+internal fun projectToolGroups(
+    groups: List<ToolGroupUi>,
+    showAll: Boolean,
+    rootGranted: Boolean,
+    colorOs: Boolean,
+    privilegedShell: Boolean = rootGranted,
+): List<ToolGroupUi> =
     groups.map { group ->
-        group.copy(tools = group.tools.filter { showAll || visibleOnCurrentDevice(it.id, rootGranted, colorOs) })
+        group.copy(tools = group.tools.filter { showAll || visibleOnCurrentDevice(it.id, rootGranted, colorOs, privilegedShell) })
     }.filter { it.tools.isNotEmpty() }
 
 /** 普通权限的缺失优先给出可执行的授权入口，查看增强说明本身不会请求 Root。 */

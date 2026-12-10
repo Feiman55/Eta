@@ -34,11 +34,29 @@ class AgentPromptBuilderTest {
         val granted = prompt(RootAccessState(RootAccessStatus.GRANTED, suPresent = true))
         assertEquals(granted, prompt(RootAccessState(RootAccessStatus.GRANTED, suPresent = true, isChecking = true)))
         assertTrue(granted.contains("Root 授权已确认"))
-        assertTrue(ungranted.first().contains("这不代表设备不支持 Root"))
+        assertTrue(ungranted.first().contains("这不代表设备不支持 Root 或 Shizuku"))
         for (contents in ungranted + granted) {
             assertTrue(contents.contains("identity=user 是显式选择"))
             assertTrue(contents.contains("terminal(action=check_root)"))
         }
+    }
+
+    @Test
+    fun privilegedShellPromptDoesNotClaimOnlyRootCanUseSystemTools() {
+        fun prompt(privilegedShell: Boolean) = AgentPromptBuilder.buildSystemMessages(
+            config = modelConfig("", terminalTools = true, browserTools = false),
+            skillContext = SkillContext.EMPTY,
+            memoryContext = AgentMemoryContext.DISABLED,
+            rootAvailable = false,
+            privilegedShell = privilegedShell,
+        ).systemContents().joinToString("\n")
+        val shizuku = prompt(privilegedShell = true)
+        assertTrue(shizuku.contains("特权 Shell（Shizuku）授权"))
+        assertTrue(shizuku.contains("get_logcat"))
+        assertTrue(shizuku.contains("仍需真正的 Root"))
+        val plain = prompt(privilegedShell = false)
+        assertTrue(plain.contains("尚未确认可用的设备 Root 或特权 Shell"))
+        assertFalse(plain.contains("特权 Shell（Shizuku）授权"))
     }
 
     @Test

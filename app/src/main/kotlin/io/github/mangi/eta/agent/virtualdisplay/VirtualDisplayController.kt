@@ -24,6 +24,7 @@ import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.device.BoundedRootCommandExecutor
 import io.github.mangi.eta.agent.device.DeviceToolContract
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.device.ShizukuAccess
 import io.github.mangi.eta.agent.terminal.ShellProcessSupervisor
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
@@ -65,7 +66,7 @@ internal object VirtualDisplayController {
     private val mutedPackages = linkedSetOf<String>()
 
     fun isBackendAvailable(rootAvailable: Boolean, lsposedAvailable: Boolean): Boolean =
-        rootAvailable || lsposedAvailable
+        rootAvailable || lsposedAvailable || ShizukuAccess.isGranted
 
     fun setStageExpanded(expanded: Boolean) {
         highFrequencyPreview = expanded
@@ -119,9 +120,11 @@ internal object VirtualDisplayController {
                 reader = frames
                 val handler = Handler(frameWorker.looper)
                 frames.setOnImageAvailableListener(::onFrameAvailable, handler)
-                if (rootAvailable()) {
+                val privilegedShell = rootAvailable() || ShizukuAccess.isGranted
+                if (privilegedShell) {
                     rootBridge = RootVirtualDisplayBridge.create(
-                        appContext, frames.surface, width, height, densityDpi, rootAvailable,
+                        appContext, frames.surface, width, height, densityDpi,
+                        { rootAvailable() || ShizukuAccess.isGranted },
                     ) { process ->
                         val ownsSession = synchronized(lock) {
                             sessionState.isCurrent(token) && displayResources?.bridge?.process === process
@@ -190,7 +193,17 @@ internal object VirtualDisplayController {
 
     private fun isDisplayUsable(manager: DisplayManager, displayId: Int): Boolean = try {
         val display = manager.getDisplay(displayId)
-        display != null && display.isValid && CanvasRoutingPolicy.hasRequiredDisplayFlags(display.flags)
+        if (display == null || !display.isValid || !CanvasRoutingPolicy.isVirtualDisplay(displayId)) return false
+        // root/system 建的屏要求受信任标志齐全；shell（Shizuku）建的屏可能拿不全，
+        // 只要是我们命名且有效的虚拟屏就放行（flags 缺失只影响 IME 与焦点体验）。
+        val required = CanvasRoutingPolicy.hasRequiredDisplayFlags(display.flags)
+        if (!required) {
+            AndroidAgentLogger.warnThrottled("virtual_display_relaxed_flags") {
+                "Virtual display flags relaxed (shell mode): " +
+                    CanvasRoutingPolicy.missingDisplayFlagsDescription(display.flags)
+            }
+        }
+        true
     } catch (exception: Exception) {
         AndroidAgentLogger.warnThrottled("virtual_display_validation_failed") {
             "Virtual display validation failed: type=${exception.safeLogType()}"
@@ -216,7 +229,7 @@ internal object VirtualDisplayController {
         mutePackageAudioFocusIfPossible(appContext, packageName, rootAvailable)
 
         var launchedByRoot = false
-        if (rootAvailable()) {
+        if (rootAvailable() || ShizukuAccess.isGranted) {
             val userId = DeviceToolContract.appUserId(appContext)
             val component = launchIntent.component?.flattenToShortString()
             if (!component.isNullOrBlank()) {
@@ -456,7 +469,7 @@ internal object VirtualDisplayController {
             val dispatched = AgentAccessibilityService.current()
                 ?.gestureTap(x.toFloat(), y.toFloat(), durationMs = duration, displayId = snapshot.displayId)
                 ?.ok == true
-            if (!dispatched && rootAvailable()) {
+            if (!dispatched && (rootAvailable() || ShizukuAccess.isGranted)) {
                 val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
                 try {
                     val cmd = if (longPress) {
@@ -498,7 +511,7 @@ internal object VirtualDisplayController {
                     durationMs = safeDuration.toLong(),
                     displayId = snapshot.displayId,
                 )?.ok == true
-            if (!dispatched && rootAvailable()) {
+            if (!dispatched && (rootAvailable() || ShizukuAccess.isGranted)) {
                 val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
                 try {
                     exec.execute(
@@ -713,8 +726,8 @@ internal object VirtualDisplayController {
 
         if (movedInProcess) return true
 
-        // 2. Root 特权桥调用 moveRootTaskToDisplay
-        if (rootAvailable()) {
+        // 2. Root/Shizuku 特权桥调用 moveRootTaskToDisplay
+        if (rootAvailable() || ShizukuAccess.isGranted) {
             val apkPath = context.applicationInfo.sourceDir
             val cmd = "CLASSPATH=${DeviceToolContract.quote(apkPath)} app_process /system/bin " +
                 "io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayCommandMain"
@@ -737,7 +750,8 @@ internal object VirtualDisplayController {
                     false
                 } finally {
                     supervisor.beginClosing()
-                    if (proc.isAlive) supervisor.terminateAndReap(proc) else supervisor.reapProcess(proc)
+                    val alive = runCatching { proc.isAlive }.getOrDefault(false)
+                    if (alive) supervisor.terminateAndReap(proc) else supervisor.reapProcess(proc)
                     supervisor.unregisterProcess(proc)
                 }
                 if (movedByRoot) return true

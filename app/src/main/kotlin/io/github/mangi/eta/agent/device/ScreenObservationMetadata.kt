@@ -9,9 +9,9 @@ internal object ScreenObservationMetadata {
     fun mayUseUiAutomator(
         requested: Boolean,
         accessibilityConnected: Boolean,
-        rootAvailable: Boolean,
+        privilegedShell: Boolean,
         virtualDisplay: Boolean,
-    ): Boolean = requested && !accessibilityConnected && rootAvailable && !virtualDisplay
+    ): Boolean = requested && !accessibilityConnected && privilegedShell && !virtualDisplay
 
     fun uiTreeStatus(
         requested: Boolean,

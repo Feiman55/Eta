@@ -33,4 +33,13 @@ class RootCommandEnvelopeTest {
         val envelope = RootCommandEnvelope("printf '%s' 'hello'; exit 1", token = "test")
         assertTrue(envelope.script.endsWith("exec /system/bin/sh -c 'printf '\\''%s'\\'' '\\''hello'\\''; exit 1'"))
     }
+
+    @Test
+    fun allowShellPermitsUid2000ButStillGuardsOtherUids() {
+        val shell = RootCommandEnvelope("id", token = "test", allowShell = true)
+        assertTrue(shell.script.startsWith("[ \"$(id -u)\" = 0 ] || [ \"$(id -u)\" = 2000 ] || exit 77; "))
+        val rootOnly = RootCommandEnvelope("id", token = "test")
+        assertTrue(rootOnly.script.startsWith("[ \"$(id -u)\" = 0 ] || exit 77; "))
+        assertFalse(rootOnly.script.contains("2000"))
+    }
 }

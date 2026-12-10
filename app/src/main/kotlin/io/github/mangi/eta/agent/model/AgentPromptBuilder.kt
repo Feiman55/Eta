@@ -44,6 +44,7 @@ internal object AgentPromptBuilder {
         skillContext: SkillContext,
         memoryContext: AgentMemoryContext = AgentMemoryContext.DISABLED,
         rootAvailable: Boolean = false,
+        privilegedShell: Boolean = rootAvailable,
         roleplayContext: RoleplayRunContext? = null,
         executionContext: TerminalExecutionContext? = null,
         extraSystemContext: String = "",
@@ -54,6 +55,7 @@ internal object AgentPromptBuilder {
                 skillContext = skillContext,
                 memoryContext = memoryContext,
                 rootAvailable = rootAvailable,
+                privilegedShell = privilegedShell,
                 roleplayContext = roleplayContext,
                 executionContext = executionContext,
                 extraSystemContext = extraSystemContext,
@@ -77,6 +79,7 @@ internal object AgentPromptBuilder {
         skillContext: SkillContext,
         memoryContext: AgentMemoryContext,
         rootAvailable: Boolean,
+        privilegedShell: Boolean = rootAvailable,
         roleplayContext: RoleplayRunContext? = null,
         executionContext: TerminalExecutionContext? = null,
         extraSystemContext: String = "",
@@ -107,8 +110,10 @@ internal object AgentPromptBuilder {
                     "面对宽泛问题，应从多个相关来源按时间和代表性取样后再归纳，不要拿到一条结果就停止；某个来源为空时继续尝试其他相关可用来源。" +
                     (if (rootAvailable) {
                         "专用读取工具不存在或数据不足时，只要 Root Shell、文件或终端工具当前已公开，可以主动使用它们定位并只读检查相关应用私有文件与数据库；先识别路径、格式和 schema，再执行有界查询，不修改源数据。"
+                    } else if (privilegedShell) {
+                        "设备已获得特权 Shell（Shizuku）授权：get_logcat、set_setting、set_device_state、app_state_control、top_memory_apps 等系统命令工具可用，可放心调用；但其他应用的私有目录与数据库仍需真正的 Root，读不到时如实说明，不要据此推断数据不存在。"
                     } else {
-                        "当前尚未确认可用的设备 Root 授权，只能使用本轮公开的工具与已确认授权的数据来源；这不代表设备不支持 Root。"
+                        "当前尚未确认可用的设备 Root 或特权 Shell 授权，只能使用本轮公开的工具与已确认授权的数据来源；这不代表设备不支持 Root 或 Shizuku。"
                     }) +
                     "结论必须说明实际证据与不确定性，不得编造未取得的数据。" +
                     "分析用户习惯或近况时，区分观察到的事实与推测，不根据零散记录断言用户的性格、动机或心理状态。" +

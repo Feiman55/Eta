@@ -76,6 +76,7 @@ class AgentToolRequirementsTest {
     }
 
     @Test
+    @Test
     fun rootWithoutAccessibilityStillExposesGuiTools() {
         // Root 已授权但无障碍未开启：特权 shell 兜底，GUI 工具仍暴露且投影通过。
         val rootOnly = AgentToolCapabilities(rootAvailable = true, accessibilityAvailable = false)
@@ -86,6 +87,21 @@ class AgentToolRequirementsTest {
         // 两者皆无时维持拒绝。
         val noPrivilege = AgentToolCapabilities(rootAvailable = false, accessibilityAvailable = false)
         assertEquals("ACCESSIBILITY_UNAVAILABLE", noPrivilege.unavailableCode("observe_screen"))
+    }
+
+    @Test
+    fun shellToolsNeedPrivilegedShellButNotRealRoot() {
+        // get_logcat / set_setting 等已归为 SHELL：特权 shell（root 或 Shizuku）即可。
+        assertTrue(AgentToolRequirements.rootDenied("get_logcat", JSONObject(), false, false))
+        assertFalse(AgentToolRequirements.rootDenied("get_logcat", JSONObject(), false, true))
+        assertFalse(AgentToolRequirements.rootDenied("set_setting", JSONObject(), false, true))
+        // 真 root 专属工具即便有 Shizuku 也不能放行。
+        assertTrue(AgentToolRequirements.rootDenied("search_messages", JSONObject(), false, true))
+        assertFalse(AgentToolRequirements.rootDenied("search_messages", JSONObject(), true, true))
+        val projected = AgentToolRequirements.project(catalog(root = true), rootAvailable = true)
+        assertTrue("get_logcat" in projected.names())
+        assertTrue("set_setting" in projected.names())
+        assertTrue("search_messages" in projected.names())
     }
 
     @Test

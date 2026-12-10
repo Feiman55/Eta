@@ -10,6 +10,7 @@ import io.github.mangi.eta.agent.accessibility.AccessibilityProtectionClient
 import io.github.mangi.eta.agent.device.AgentNotificationHistoryService
 import io.github.mangi.eta.agent.device.RootAccessState
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.device.ShizukuAccess
 import java.util.Locale
 import org.json.JSONArray
 import io.github.mangi.eta.agent.tool.device.SystemStateControls
@@ -18,7 +19,7 @@ import io.github.mangi.eta.agent.tool.personal.AgentPersonalContextTools
 /** 每轮冻结的运行条件；不包含用户开关，也不触发授权请求。 */
 internal data class AgentToolCapabilities(
     val rootAvailable: Boolean,
-    /** 特权 shell 可用：真 root，或 Shizuku 授权的特权 shell。默认跟随 root，兼容无 Shizuku 的构建。 */
+    /** root 或 Shizuku 任一特权 shell 可用。默认跟随 root，保证既有调用语义不变。 */
     val privilegedShell: Boolean = rootAvailable,
     val rootState: RootAccessState? = null,
     val lsposedAvailable: Boolean = false,
@@ -40,6 +41,7 @@ internal data class AgentToolCapabilities(
         if (name in setOf("get_hotspot", "set_hotspot") && !hotspotAvailable) return "DEVICE_UNSUPPORTED"
         val requirement = AgentToolRequirements.find(name) ?: return "UNKNOWN_TOOL"
         if (requirement.rootRequirement == RootRequirement.REQUIRED && !rootAvailable) return "ROOT_REQUIRED"
+        if (requirement.rootRequirement == RootRequirement.SHELL && !privilegedShell) return "ROOT_REQUIRED"
         if (requirement.lsposedRequirement == LsposedRequirement.REQUIRED && !lsposedAvailable) return "LSPOSED_REQUIRED"
         if (requirement.colorOs && !colorOs) return "DEVICE_UNSUPPORTED"
         // 无障碍不可用时，若有特权 shell（root 或 Shizuku）兜底，仍保留 GUI 工具暴露，
@@ -63,7 +65,7 @@ internal data class AgentToolCapabilities(
     }
 
     fun project(tools: JSONArray): JSONArray {
-        val rootProjected = AgentToolRequirements.project(tools, rootAvailable)
+        val rootProjected = AgentToolRequirements.project(tools, privilegedShell)
         return JSONArray().also { visible ->
             for (index in 0 until rootProjected.length()) {
                 val tool = rootProjected.getJSONObject(index)
@@ -87,6 +89,7 @@ internal data class AgentToolCapabilities(
             val root = RootAccess.state.value
             return AgentToolCapabilities(
                 rootAvailable = root.isGranted,
+                privilegedShell = ShizukuAccess.isPrivilegedShellAvailable(),
                 rootState = root,
                 lsposedAvailable = EtaApp.serviceInstance != null,
                 accessibilityAvailable = AgentAccessibilityService.isAvailable(),

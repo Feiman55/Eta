@@ -16,6 +16,7 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.device.RootAccessState
 import io.github.mangi.eta.agent.device.RootAccessStatus
+import io.github.mangi.eta.agent.device.ShizukuAccess
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -33,6 +34,7 @@ internal data class DeviceCapabilitiesUi(
 internal fun rememberDeviceCapabilities(): DeviceCapabilitiesUi {
     val context = LocalContext.current.applicationContext
     val root by RootAccess.state.collectAsStateWithLifecycle()
+    val shizuku by ShizukuAccess.state.collectAsStateWithLifecycle()
     var xposedConnected by remember { mutableStateOf(EtaApp.serviceInstance != null) }
     var tools by remember { mutableStateOf(AgentToolCapabilities.capture(context)) }
     val owner = LocalLifecycleOwner.current
@@ -55,7 +57,8 @@ internal fun rememberDeviceCapabilities(): DeviceCapabilitiesUi {
             owner.lifecycle.removeObserver(observer)
         }
     }
-    return DeviceCapabilitiesUi(root, xposedConnected, tools.copy(rootAvailable = root.isGranted))
+    val privilegedShell = root.isGranted || shizuku.isGranted
+    return DeviceCapabilitiesUi(root, xposedConnected, tools.copy(rootAvailable = root.isGranted, privilegedShell = privilegedShell))
 }
 
 internal fun RootAccessState.description(context: Context): String = context.getString(

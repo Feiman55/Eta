@@ -62,6 +62,7 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.device.BoundedRootCommandExecutor
 import io.github.mangi.eta.agent.device.DeviceLocationProvider
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.device.ShizukuAccess
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTaskDetailScreen
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTaskEditorScreen
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTasksScreen
@@ -898,6 +899,29 @@ fun AgentAppRoot(
                         AgentSystemEnhanceAction.NavigateBack -> onPop()
                         AgentSystemEnhanceAction.RequestRoot -> { RootAccess.request(context) }
                         AgentSystemEnhanceAction.RefreshRoot -> { RootAccess.refresh(context) }
+                        AgentSystemEnhanceAction.RequestShizuku -> {
+                            val outcome = ShizukuAccess.requestPermission()
+                            val msg = when (outcome) {
+                                ShizukuAccess.RequestOutcome.REQUESTED -> "已发起 Shizuku 授权请求，请在弹窗中允许"
+                                ShizukuAccess.RequestOutcome.ALREADY_GRANTED -> "Shizuku 已授权"
+                                ShizukuAccess.RequestOutcome.BINDER_NOT_READY ->
+                                    "Shizuku 服务未连接：请先启动 Shizuku 应用（或检查其无线调试/root 状态）"
+                                ShizukuAccess.RequestOutcome.UNSUPPORTED -> "当前 Shizuku 版本不支持（需 v11+）"
+                                ShizukuAccess.RequestOutcome.FAILED -> "申请失败，请确认 Shizuku 正在运行"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                        AgentSystemEnhanceAction.RefreshShizuku -> {
+                            ShizukuAccess.refresh()
+                            val st = ShizukuAccess.state.value
+                            val msg = when {
+                                st.granted -> "Shizuku 已授权"
+                                st.binderAlive -> "Shizuku 已连接，尚未授权"
+                                st.installed -> "Shizuku 已安装但服务未连接"
+                                else -> "未检测到 Shizuku"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
                     }
                 },
             )

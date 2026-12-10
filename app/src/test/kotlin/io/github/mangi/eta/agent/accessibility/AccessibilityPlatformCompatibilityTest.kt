@@ -49,7 +49,7 @@ class AccessibilityPlatformCompatibilityTest {
             val executor = Executors.newSingleThreadExecutor()
             val observation = try {
                 executor.submit<RootShellDeviceController.Observation> {
-                    RootShellDeviceController(NoOpLogger, rootAvailable = { false })
+                    RootShellDeviceController(NoOpLogger, rootAvailable = { false }, privilegedShell = { false })
                         .observe(includeScreenshot = true, includeUiTree = true, maxNodes = 60)
                 }.get(3, TimeUnit.SECONDS)
             } finally {

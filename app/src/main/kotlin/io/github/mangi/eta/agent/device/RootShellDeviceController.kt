@@ -28,6 +28,8 @@ internal class RootShellDeviceController(
     private val logger: AgentLogger,
     private val screenshotExcludedPackages: () -> Set<String> = { emptySet() },
     private val rootAvailable: () -> Boolean = { RootAccess.isGranted },
+    /** root 或 Shizuku 任一特权 shell 可用；用于 GUI 兜底命令的门槛。 */
+    private val privilegedShell: () -> Boolean = { ShizukuAccess.isPrivilegedShellAvailable() },
 ) : AutoCloseable {
     private val processSupervisor = ShellProcessSupervisor(rootAvailable = rootAvailable)
 
@@ -118,7 +120,7 @@ internal class RootShellDeviceController(
         displayId: Int = Display.DEFAULT_DISPLAY,
     ): Observation {
         val accessibility = AgentAccessibilityService.current()
-        if (accessibility == null && !rootAvailable()) {
+        if (accessibility == null && !privilegedShell()) {
             return Observation(accessibilityUnavailable(), null, null, null)
         }
         val nodeLimit = maxNodes.coerceIn(1, 120)
@@ -133,7 +135,7 @@ internal class RootShellDeviceController(
         val mayUseUiAutomator = ScreenObservationMetadata.mayUseUiAutomator(
             requested = includeUiTree,
             accessibilityConnected = accessibility != null,
-            rootAvailable = rootAvailable(),
+            privilegedShell = privilegedShell(),
             virtualDisplay = isVirtual,
         )
         val uiAutomatorDump = if (mayUseUiAutomator) {
@@ -287,7 +289,7 @@ internal class RootShellDeviceController(
     }
 
     fun tap(x: Int, y: Int, displayId: Int = Display.DEFAULT_DISPLAY): String {
-        if (AgentAccessibilityService.current() == null && !rootAvailable()) return accessibilityUnavailable()
+        if (AgentAccessibilityService.current() == null && !privilegedShell()) return accessibilityUnavailable()
         validatePoint(x, y, displayId)
         AgentAccessibilityService.current()?.let { service ->
             val result = service.gestureTap(x.toFloat(), y.toFloat(), displayId = displayId)
@@ -298,13 +300,13 @@ internal class RootShellDeviceController(
             if (!GestureFallbackPolicy.mayFallbackToRoot(result.code)) {
                 return nodeActionJson("tap", result)
             }
-            if (!rootAvailable()) return nodeActionJson("tap", result)
+            if (!privilegedShell()) return nodeActionJson("tap", result)
         }
         return inputCommand("${inputCommandPrefix(displayId)} tap $x $y", "tap")
     }
 
     fun longPress(x: Int, y: Int, durationMs: Int, displayId: Int = Display.DEFAULT_DISPLAY): String {
-        if (AgentAccessibilityService.current() == null && !rootAvailable()) return accessibilityUnavailable()
+        if (AgentAccessibilityService.current() == null && !privilegedShell()) return accessibilityUnavailable()
         validatePoint(x, y, displayId)
         val duration = durationMs.coerceIn(300, 3_000)
         AgentAccessibilityService.current()?.let { service ->
@@ -316,7 +318,7 @@ internal class RootShellDeviceController(
             if (!GestureFallbackPolicy.mayFallbackToRoot(result.code)) {
                 return nodeActionJson("long_press", result)
             }
-            if (!rootAvailable()) return nodeActionJson("long_press", result)
+            if (!privilegedShell()) return nodeActionJson("long_press", result)
         }
         return inputCommand("${inputCommandPrefix(displayId)} swipe $x $y $x $y $duration", "long_press")
     }
@@ -329,7 +331,7 @@ internal class RootShellDeviceController(
         durationMs: Int,
         displayId: Int = Display.DEFAULT_DISPLAY,
     ): String {
-        if (AgentAccessibilityService.current() == null && !rootAvailable()) return accessibilityUnavailable()
+        if (AgentAccessibilityService.current() == null && !privilegedShell()) return accessibilityUnavailable()
         validatePoint(x1, y1, displayId)
         validatePoint(x2, y2, displayId)
         val duration = durationMs.coerceIn(100, 2_000)
@@ -349,7 +351,7 @@ internal class RootShellDeviceController(
             if (!GestureFallbackPolicy.mayFallbackToRoot(result.code)) {
                 return nodeActionJson("swipe", result)
             }
-            if (!rootAvailable()) return nodeActionJson("swipe", result)
+            if (!privilegedShell()) return nodeActionJson("swipe", result)
         }
         return inputCommand("${inputCommandPrefix(displayId)} swipe $x1 $y1 $x2 $y2 $duration", "swipe")
     }
@@ -371,7 +373,7 @@ internal class RootShellDeviceController(
         AgentAccessibilityService.current()?.let { service ->
             return scrollActionJson("scroll", service.scrollCurrent(parsed, parsedAmount, displayId = displayId))
         }
-        if (CanvasRoutingPolicy.isVirtualDisplay(displayId) || !rootAvailable()) return accessibilityUnavailable()
+        if (CanvasRoutingPolicy.isVirtualDisplay(displayId) || !privilegedShell()) return accessibilityUnavailable()
         val beforeNodes = dumpUiNodes(120)
         val targetBounds = beforeNodes
             .asSequence()
@@ -453,7 +455,7 @@ internal class RootShellDeviceController(
             }
             return nodeActionJson("tap_element", result)
         }
-        if (!rootAvailable()) return rootRequired()
+        if (!privilegedShell()) return rootRequired()
         val resolved = resolveUiAutomatorNode(observation, index)
             ?: return errorJson("STALE_NODE", "无法在当前界面唯一确认目标节点，请重新观察屏幕")
         val node = resolved.node
@@ -476,7 +478,7 @@ internal class RootShellDeviceController(
             }
             return nodeActionJson("long_press_element", result)
         }
-        if (!rootAvailable()) return rootRequired()
+        if (!privilegedShell()) return rootRequired()
         val resolved = resolveUiAutomatorNode(observation, index)
             ?: return errorJson("STALE_NODE", "无法在当前界面唯一确认目标节点，请重新观察屏幕")
         val node = resolved.node
@@ -512,7 +514,7 @@ internal class RootShellDeviceController(
                 result = service.scrollNode(snapshot, index, parsed, parsedAmount),
             )
         }
-        if (!rootAvailable()) return rootRequired()
+        if (!privilegedShell()) return rootRequired()
         val resolved = resolveUiAutomatorNode(observation, index)
             ?: return scrollErrorJson(
                 "scroll_element",
@@ -547,13 +549,13 @@ internal class RootShellDeviceController(
         val normalized = button.uppercase()
         // 先校验按键名，否则无效值会落到末尾的 Root 检查，被误报为无障碍未连接
         if (normalized !in PRESS_KEY_BUTTONS) return invalidPressKeyButton()
-        if (normalized == "PASTE" && !rootAvailable()) return rootRequired()
+        if (normalized == "PASTE" && !privilegedShell()) return rootRequired()
         val isVirtual = CanvasRoutingPolicy.isVirtualDisplay(displayId)
         AgentAccessibilityService.current()?.let { service ->
             when (normalized) {
                 "BACK", "HOME", "RECENTS", "NOTIFICATIONS", "QUICK_SETTINGS" -> {
                     // 虚拟屏上若存在 Root，优先通过 input -d 定向发送按键，避免 GLOBAL_ACTION 误作用于物理主屏。
-                    if (!isVirtual || !rootAvailable()) {
+                    if (!isVirtual || !privilegedShell()) {
                         val actionResult = service.globalActionResult(normalized)
                         if (actionResult.ok) {
                             waitForUiSettle("press_key")
@@ -566,7 +568,7 @@ internal class RootShellDeviceController(
                                 JSONObject(it).put("button", normalized).toString()
                             }
                         }
-                        if (!rootAvailable()) return nodeActionJson("press_key", actionResult)
+                        if (!privilegedShell()) return nodeActionJson("press_key", actionResult)
                     }
                 }
                 "ENTER" -> {
@@ -578,7 +580,7 @@ internal class RootShellDeviceController(
                         }
                     }
                     // 虚拟屏隐藏了软键盘（DISPLAY_IME_POLICY_HIDE），若节点不响应 ACTION_IME_ENTER，有 Root 时继续回退发送 KEYCODE_ENTER。
-                    if (!rootAvailable()) {
+                    if (!privilegedShell()) {
                         return nodeActionJson("press_key", result).let {
                             JSONObject(it).put("button", normalized).toString()
                         }
@@ -586,7 +588,7 @@ internal class RootShellDeviceController(
                 }
             }
         }
-        if (!rootAvailable()) return accessibilityUnavailable()
+        if (!privilegedShell()) return accessibilityUnavailable()
         val keyCode = when (normalized) {
             "BACK" -> 4
             "HOME" -> 3
@@ -632,14 +634,14 @@ internal class RootShellDeviceController(
         while (System.currentTimeMillis() <= deadline) {
             attempts++
             val service = AgentAccessibilityService.current()
-            if (service == null && (isVirtual || !rootAvailable())) return accessibilityUnavailable()
+            if (service == null && (isVirtual || !privilegedShell())) return accessibilityUnavailable()
             val nodes = if (service != null) {
                 service.queryNodes(120, displayId).map { it.toUiNode() }
             } else if (
                 ScreenObservationMetadata.mayUseUiAutomator(
                     requested = true,
                     accessibilityConnected = false,
-                    rootAvailable = rootAvailable(),
+                    privilegedShell = privilegedShell(),
                     virtualDisplay = isVirtual,
                 )
             ) {
@@ -689,7 +691,7 @@ internal class RootShellDeviceController(
         while (System.currentTimeMillis() <= deadline) {
             attempts++
             val service = AgentAccessibilityService.current()
-            if (service == null && !rootAvailable()) return accessibilityUnavailable()
+            if (service == null && !privilegedShell()) return accessibilityUnavailable()
             lastPackage = service?.currentPackageName(displayId).orEmpty()
             if (lastPackage == target) {
                 return JSONObject()
@@ -816,9 +818,9 @@ internal class RootShellDeviceController(
                     JSONObject(it).put("panel", normalized).toString()
                 }
             }
-            if (!rootAvailable()) return nodeActionJson("open_system_panel", actionResult)
+            if (!privilegedShell()) return nodeActionJson("open_system_panel", actionResult)
         }
-        if (!rootAvailable()) return accessibilityUnavailable()
+        if (!privilegedShell()) return accessibilityUnavailable()
         val command = when (accessibilityAction) {
             "NOTIFICATIONS" -> "cmd statusbar expand-notifications"
             else -> "cmd statusbar expand-settings"
@@ -937,7 +939,7 @@ internal class RootShellDeviceController(
             }
         }
         if (
-            !rootAvailable() ||
+            !privilegedShell() ||
             !ScreenshotOutcomePolicy.mayFallbackToRoot(
                 excludedPackagesPresent = excludedPackages.isNotEmpty(),
                 criticalWindowMissing = false,
@@ -1000,7 +1002,7 @@ internal class RootShellDeviceController(
             logger.debug { "Agent device action=dump_ui outcome=skipped code=ACCESSIBILITY_CONNECTED" }
             return UiNodeDump(emptyList(), ShellActionOutcomePolicy.Outcome.FAILED)
         }
-        if (!rootAvailable()) return UiNodeDump(emptyList(), ShellActionOutcomePolicy.Outcome.FAILED)
+        if (!privilegedShell()) return UiNodeDump(emptyList(), ShellActionOutcomePolicy.Outcome.FAILED)
         val result = runSuText(
             "uiautomator dump --compressed /data/local/tmp/eta_window.xml >/dev/null && " +
                 "cat /data/local/tmp/eta_window.xml && rm -f /data/local/tmp/eta_window.xml",
@@ -1077,7 +1079,7 @@ internal class RootShellDeviceController(
     }
 
     private fun focusedWindow(): JSONObject {
-        if (!rootAvailable()) return JSONObject().put("source", "unavailable")
+        if (!privilegedShell()) return JSONObject().put("source", "unavailable")
         val result = runSuText("dumpsys window", timeoutSeconds = 8)
         val focused = FocusedWindowParser.parse(result.output)
         return JSONObject()
@@ -1094,7 +1096,7 @@ internal class RootShellDeviceController(
             }
         }
         AgentAccessibilityService.current()?.displaySize(displayId)?.let { return it }
-        if (!rootAvailable()) throw DeviceControlUnavailableException()
+        if (!privilegedShell()) throw DeviceControlUnavailableException()
         val result = runSuText("wm size", timeoutSeconds = 5)
         return AndroidDisplaySizeParser.parse(result.output)
             ?: error("无法读取屏幕尺寸：${result.output.take(160)}")
@@ -1270,7 +1272,7 @@ internal class RootShellDeviceController(
         }
 
     private fun inputCommand(command: String, tool: String): String {
-        if (!rootAvailable()) return rootRequired()
+        if (!privilegedShell()) return rootRequired()
         val result = runSuText(command, timeoutSeconds = 8)
         if (result.output == "ROOT_REQUIRED" && result.exitCode == -1) return rootRequired()
         return when (ShellActionOutcomePolicy.classify(result.exitCode)) {
@@ -1352,7 +1354,7 @@ internal class RootShellDeviceController(
     }
 
     private fun runSuText(command: String, timeoutSeconds: Long): ShellTextResult {
-        if (!rootAvailable()) return ShellTextResult(-1, "ROOT_REQUIRED")
+        if (!privilegedShell()) return ShellTextResult(-1, "ROOT_REQUIRED")
         val result = runRootProcess(command, timeoutSeconds)
         val output = listOf(result.output.decodeToString(), result.stderr.decodeToString())
             .filter(String::isNotBlank).joinToString("\n").trim()
@@ -1360,13 +1362,14 @@ internal class RootShellDeviceController(
     }
 
     private fun runSuBytes(command: String, timeoutSeconds: Long): ShellBytesResult {
-        if (!rootAvailable()) return ShellBytesResult(-1, ByteArray(0), "ROOT_REQUIRED")
+        if (!privilegedShell()) return ShellBytesResult(-1, ByteArray(0), "ROOT_REQUIRED")
         val result = runRootProcess(command, timeoutSeconds)
         return ShellBytesResult(result.exitCode, result.output, result.stderr.decodeToString())
     }
 
     private fun runRootProcess(command: String, timeoutSeconds: Long): ProcessBytesResult {
-        val envelope = RootCommandEnvelope(command)
+        // 无 root + Shizuku 时进程是 shell 身份，envelope 必须放行 uid 2000。
+        val envelope = RootCommandEnvelope(command, allowShell = !rootAvailable())
         val result = runProcess(timeoutSeconds, envelope.script)
         val rootOutput = envelope.inspect(result.stderr.decodeToString())
         val completed = result.exitCode >= 0 && result.stderrComplete && !processSupervisor.isClosing
@@ -1395,7 +1398,16 @@ internal class RootShellDeviceController(
         }
 
         try {
-            val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+            // ShizukuRemoteProcess 的 waitFor/isAlive 对存活进程抛 "process hasn't exited"；
+            // 无 root 走 Shizuku 时改用输出流读线程是否在超时内结束来判定进程退出。
+            val finished = if (rootAvailable()) {
+                runCatching { process.waitFor(timeoutSeconds, TimeUnit.SECONDS) }.getOrDefault(false)
+            } else {
+                // join 只等待不返回是否完成，必须用线程是否仍存活判定。
+                runCatching { outputThread.join(timeoutSeconds * 1000L) }
+                runCatching { stderrThread.join(500L) }
+                !outputThread.isAlive
+            }
             if (!finished) {
                 finishProcess(process)
                 outputThread.join(500)
@@ -1408,7 +1420,8 @@ internal class RootShellDeviceController(
             }
             outputThread.join(500)
             stderrThread.join(500)
-            return ProcessBytesResult(process.exitValue(), output.bytes(), stderr.bytes(), stderr.completed)
+            val exitCode = runCatching { process.exitValue() }.getOrDefault(-1)
+            return ProcessBytesResult(exitCode, output.bytes(), stderr.bytes(), stderr.completed)
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
             throw interrupted
@@ -1422,8 +1435,9 @@ internal class RootShellDeviceController(
         val interrupted = Thread.interrupted()
         try {
             synchronized(process) {
-                if (process.isAlive) processSupervisor.terminateAndReap(process)
-                else processSupervisor.reapProcess(process)
+                // Shizuku 代理的 isAlive() 对存活进程抛 "process hasn't exited"，
+                // 无条件交给 supervisor 安全终止+回收（内部全程 runCatching）。
+                processSupervisor.terminateAndReap(process)
                 processSupervisor.unregisterProcess(process)
             }
         } finally {
@@ -1443,7 +1457,7 @@ internal class RootShellDeviceController(
         "Eta 无障碍服务未连接；请开启服务后重新观察屏幕",
     )
 
-    private fun rootRequired(): String = errorJson("ROOT_REQUIRED", "此操作需要设备 Root 权限")
+    private fun rootRequired(): String = errorJson("ROOT_REQUIRED", "此操作需要设备 Root 或 Shizuku 授权")
 
     private fun invalidPressKeyButton(): String =
         errorJson("INVALID_ARGUMENT", "button 仅支持 ${PRESS_KEY_BUTTONS.joinToString("/")}")

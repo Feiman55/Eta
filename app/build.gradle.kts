@@ -187,6 +187,10 @@ dependencies {
     implementation(libs.ratex.android)
     implementation(libs.hidden.api.bypass)
 
+    // [Shizuku] 免 Root 特权通道：api 提供 binder/进程 API，provider 提供授权流程
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
+
     // DataStore：Provider / Model 结构化 JSON 与当前选中 ID 等键值
     implementation(libs.datastore.preferences)
 

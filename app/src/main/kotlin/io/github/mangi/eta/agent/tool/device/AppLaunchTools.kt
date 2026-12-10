@@ -8,6 +8,7 @@ import android.net.Uri
 import android.view.Display
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.device.ShizukuAccess
 import io.github.mangi.eta.agent.virtualdisplay.CanvasRoutingPolicy
 import io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayController
 import io.github.mangi.eta.core.AgentLogger
@@ -84,7 +85,9 @@ internal class AppLaunchTools(
             )
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
 
-        if (virtualDisplayEnabled() && requestedDisplay != CanvasRoutingPolicy.RequestedDisplay.MAIN && !rootAvailable()) {
+        if (virtualDisplayEnabled() && requestedDisplay != CanvasRoutingPolicy.RequestedDisplay.MAIN &&
+            !rootAvailable() && !ShizukuAccess.isGranted
+        ) {
             RootAccess.awaitOrRetryIfPreviouslyGranted(context)
         }
         val mainForegroundPkg = AgentAccessibilityService.current()?.currentPackageName(Display.DEFAULT_DISPLAY)
@@ -212,7 +215,7 @@ internal class AppLaunchTools(
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val resolvedActivity = context.packageManager.resolveActivity(intent, 0)
             ?: return errorResult("NO_ACTIVITY", "没有应用可以处理该 URI")
-        if (virtualDisplayEnabled() && !rootAvailable()) {
+        if (virtualDisplayEnabled() && !rootAvailable() && !ShizukuAccess.isGranted) {
             RootAccess.awaitOrRetryIfPreviouslyGranted(context)
         }
         val resolvedPkg = resolvedActivity.activityInfo?.packageName

@@ -25,6 +25,7 @@ class RootUiAutomatorFallbackTest {
             RootShellDeviceController(
                 logger = NoOpLogger,
                 rootAvailable = { error("无障碍已重连，不应再进入 Root 读取通道") },
+                privilegedShell = { error("无障碍已重连，不应再进入特权读取通道") },
             ).use { device ->
                 val result = ReflectionHelpers.callInstanceMethod<Any>(
                     device,
@@ -51,6 +52,7 @@ class RootUiAutomatorFallbackTest {
             RootShellDeviceController(
                 logger = NoOpLogger,
                 rootAvailable = { error("无障碍在线时 waitForText 不应回退 Root dump") },
+                privilegedShell = { error("无障碍在线时 waitForText 不应回退特权 dump") },
             ).use { device ->
                 val result = JSONObject(device.waitForText("不存在", 500, true, "contains"))
                 assertFalse(result.getBoolean("ok"))
@@ -66,6 +68,7 @@ class RootUiAutomatorFallbackTest {
         RootShellDeviceController(
             logger = NoOpLogger,
             rootAvailable = { error("虚拟屏无障碍缺失时不应调用 Root uiautomator") },
+            privilegedShell = { error("虚拟屏无障碍缺失时不应调用特权 uiautomator") },
         ).use { device ->
             val scrollResult = JSONObject(device.scroll("down", displayId = 3))
             assertFalse(scrollResult.getBoolean("ok"))

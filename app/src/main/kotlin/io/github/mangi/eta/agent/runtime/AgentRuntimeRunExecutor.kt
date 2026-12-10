@@ -3,7 +3,7 @@ package io.github.mangi.eta.agent.runtime
 import android.content.Context
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityKeeper
-import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.device.ShizukuAccess
 import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
 import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.catalog.AgentConversationToolCatalog
@@ -268,7 +268,7 @@ internal class AgentRuntimeRunExecutor(
                             null
                         }
                         when {
-                            accessibility != null && !accessibility.available && !RootAccess.isGranted ->
+                            accessibility != null && !accessibility.available && !ShizukuAccess.isPrivilegedShellAvailable() ->
                                 ToolExecutionDecision.Reject(
                                     code = accessibility.code,
                                     message = accessibility.message,

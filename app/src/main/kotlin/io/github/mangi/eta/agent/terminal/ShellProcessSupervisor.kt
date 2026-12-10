@@ -11,6 +11,7 @@ import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
 import io.github.mangi.eta.agent.terminal.linux.ProotCommandBuilder
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMount
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMounts
+import io.github.mangi.eta.agent.device.ShizukuAccess
 
 /** 负责 Shell 进程的启动接纳、所有权识别、进程树终止与回收。 */
 internal class ShellProcessSupervisor(
@@ -54,6 +55,8 @@ internal class ShellProcessSupervisor(
         pty: Boolean = false,
         ptyCols: Int = DEFAULT_PTY_COLS,
         ptyRows: Int = DEFAULT_PTY_ROWS,
+        /* 强制用 Shizuku 起特权进程（虚拟屏 su 失败重试时使用）。 */
+        forceShizuku: Boolean = false,
     ): Process? {
         if (isClosing) return null
         require(identity == "root" || identity == "user") { "identity 仅支持 root/user" }
@@ -61,11 +64,17 @@ internal class ShellProcessSupervisor(
             "Linux 工具环境仅支持 root identity"
         }
         if (environment.isLinux && identity == "root" && LinuxEnvironmentPaths.backendOf(linuxRootfsPath) == LinuxExecutionBackend.PROOT) return null
-        if (identity == "root" && !rootAvailable()) return null
+        if (identity == "root" && !rootAvailable() && !ShizukuAccess.isGranted) return null
+        if (identity == "root" && forceShizuku && !ShizukuAccess.isGranted) return null
         val ownershipFile = runCatching {
             File.createTempFile("eta-terminal-", ".owner")
         }.getOrNull() ?: return null
         val ownershipToken = UUID.randomUUID().toString().replace("-", "")
+        // 预判本次是否必然走 Shizuku：Shizuku 进程由服务端保证归属，且 shell(2000) 受 SELinux
+        // 限制无法写 App 私有 cache 目录下的 ownership 文件。直接不生成写入语句，避免
+        // "can't create ... Permission denied" 污染 stderr 并干扰 envelope 的退出码判定。
+        val willUseShizuku = identity == "root" &&
+            (forceShizuku || (!rootAvailable() && ShizukuAccess.isGranted))
         val launcher = try {
             buildTrackedShellLauncher(
                 ownershipFile = ownershipFile,
@@ -78,6 +87,7 @@ internal class ShellProcessSupervisor(
                 pty = pty,
                 ptyCols = ptyCols,
                 ptyRows = ptyRows,
+                writeOwnership = !willUseShizuku,
             )
         } catch (_: IllegalArgumentException) {
             ownershipFile.delete()
@@ -86,16 +96,54 @@ internal class ShellProcessSupervisor(
             ownershipFile.delete()
             return null
         }
+        // root 身份启动策略：优先 su；su 实际不可用（root 缓存过期/su 被移除/被拒）时
+        // 自动 fallback 到 Shizuku。rootAvailable() 是缓存的 StateFlow，可能滞后于真实状态，
+        // 因此不能只依赖它判断是否走 Shizuku。
+        fun startViaShizuku(): Process? =
+            ShizukuAccess.newProcess(
+                // 仅在调用方要求合并 stderr 时才加 2>&1（如虚拟屏桥接需要 printStackTrace）；
+                // GUI 命令路径（mergeStderr=false）绝不能合并：RootCommandEnvelope 的授权 marker
+                // 打印在 stderr、也只从 stderr 校验，合并进 stdout 会让命令被误判 ROOT_REQUIRED。
+                arrayOf("/system/bin/sh", "-c", if (mergeStderr) "$launcher 2>&1" else launcher),
+                null,
+                null,
+            )
+
+        fun startViaSu(): Process =
+            ProcessBuilder("su", "-c", launcher)
+                .apply { redirectErrorStream(mergeStderr) }
+                .start()
+
+        var usedShizuku = false
         val process = runCatching {
-            val builder = if (identity == "root") {
-                ProcessBuilder("su", "-c", launcher)
-            } else {
+            if (identity == "user") {
                 ProcessBuilder("sh", "-c", launcher)
+                    .apply {
+                        if (environment == TerminalEnvironment.ANDROID) {
+                            environment()["HOME"] = TerminalRuntime.userWorkspacePath
+                        }
+                        redirectErrorStream(mergeStderr)
+                    }
+                    .start()
+            } else {
+                if (forceShizuku || (!rootAvailable() && ShizukuAccess.isGranted)) {
+                    // 调用方强制 / 明确无 root：直接走 Shizuku。
+                    // rootAvailable() 在每次进程启动时由 RootAccess.initialize 探测确定，
+                    // 定时任务拉活（未进前台）同样走主进程初始化，因此后台任务的判断也是准的。
+                    usedShizuku = true
+                    startViaShizuku() ?: throw IllegalStateException("SHIZUKU_PROCESS_UNAVAILABLE")
+                } else {
+                    // 认为有 root：先试 su；起进程失败（su 不存在等）时 fallback Shizuku。
+                    try {
+                        startViaSu()
+                    } catch (io: java.io.IOException) {
+                        if (ShizukuAccess.isGranted) {
+                            usedShizuku = true
+                            startViaShizuku() ?: throw io
+                        } else throw io
+                    }
+                }
             }
-            if (identity == "user" && environment == TerminalEnvironment.ANDROID) {
-                builder.environment()["HOME"] = TerminalRuntime.userWorkspacePath
-            }
-            builder.redirectErrorStream(mergeStderr).start()
         }.getOrElse {
             ownershipFile.delete()
             return null
@@ -115,11 +163,19 @@ internal class ShellProcessSupervisor(
             metadata.ownershipFile.delete()
             return null
         }
-        val ownership = resolveProcessOwnership(metadata)
+        // Shizuku 起的进程由服务端保证归属（返回的就是它创建的进程，无 PID 复用风险）；
+        // 且 shell(2000) 受 SELinux 限制无法写 App 私有目录下的 ownership 文件，
+        // 无法用该文件验证。此时跳过文件校验，terminate 会降级为 Process.destroy。
+        val ownership = if (usedShizuku) {
+            metadata.ownershipFile.delete()
+            null
+        } else {
+            resolveProcessOwnership(metadata)
+        }
         val stillAccepted = synchronized(activeProcesses) {
             processMetadata[process] === metadata && !isClosing
         }
-        if (ownership == null || !stillAccepted) {
+        if ((!usedShizuku && ownership == null) || !stillAccepted) {
             terminateAndReap(process, metadata)
             unregisterProcess(process)
             return null
@@ -190,6 +246,8 @@ internal class ShellProcessSupervisor(
         pty: Boolean = false,
         ptyCols: Int = DEFAULT_PTY_COLS,
         ptyRows: Int = DEFAULT_PTY_ROWS,
+        /** Shizuku 进程由服务端保证归属，且 shell(2000) 无法写 App 私有目录，故不生成 ownership 写入。 */
+        writeOwnership: Boolean = true,
     ): String {
         val managedCommand = command?.let { value ->
             "$value\neta_status=${'$'}?\nwait\nexit ${'$'}eta_status"
@@ -211,11 +269,23 @@ internal class ShellProcessSupervisor(
         }
 
         val path = shellQuote(ownershipFile.absolutePath)
+        // ownership 文件仅用于 root/su 进程的 PID 归属校验（防 PID 复用）。
+        // Shizuku 进程由服务端保证归属、shell(2000) 又写不了 App 私有 cache 目录，
+        // 因此 writeOwnership=false 时完全不生成写入语句；true 时保留 2>/dev/null || :
+        // 容错（su 失败回退 Shizuku 的边缘路径同样不会因写入失败而中止脚本）。
+        val ownerPrefix: (String) -> String = if (writeOwnership) {
+            { kind -> "printf '%s " + kind + "\\n' \"\$\$\" > " + path + " 2>/dev/null || :; " }
+        } else {
+            { "" }
+        }
+        val ownerGroup = ownerPrefix("group")
+        val ownerTree = ownerPrefix("tree")
+        val ownerUnavailable = ownerPrefix("unavailable")
         val exportOwner = "export $ETA_PROCESS_OWNER_ENV=${shellQuote(ownershipToken)}"
         if (pty) {
             // PTY 会话由原生组件建立独立 session 并在退出时回收整个进程组，Root 与普通身份共用同一入口。
             val executable = ptyExecutable() ?: throw IOException("PTY 组件不可用")
-            val script = "printf '%s group\\n' \"${'$'}${'$'}\" > $path; export TERM=$PTY_TERM_TYPE; $payload"
+            val script = "$ownerGroup" + "export TERM=$PTY_TERM_TYPE; $payload"
             return "$exportOwner; exec ${shellQuote(executable.absolutePath)} $ptyRows $ptyCols -- sh -c ${shellQuote(script)}"
         }
         val cleanupGroup =
@@ -235,14 +305,14 @@ internal class ShellProcessSupervisor(
                 "eta_cleanup_proc_group; eta_cleanup_proc_group; " +
                 "else eta_cleanup_ps_group; eta_cleanup_ps_group; fi"
         val groupScript =
-            "printf '%s group\\n' \"${'$'}${'$'}\" > $path; " +
+            ownerGroup +
                 "$payload; eta_status=${'$'}?; $cleanupGroup; exit ${'$'}eta_status"
         val treeScript =
-            "printf '%s tree\\n' \"${'$'}${'$'}\" > $path; $payload"
+            ownerTree + "$payload"
         val fallback = if (allowTreeFallback) {
             treeScript
         } else {
-            "printf '%s unavailable\\n' \"${'$'}${'$'}\" > $path; exit 126"
+            "$ownerUnavailable" + "exit 126"
         }
         val safeSetsid = shellQuote(setsidCommand)
         return "$exportOwner; if command -v $safeSetsid >/dev/null 2>&1; then " +
@@ -395,8 +465,10 @@ internal class ShellProcessSupervisor(
                 signalProcessTree(metadata, ownership)
             }
         }
-        runCatching { if (process.isAlive) process.destroy() }
-        runCatching { if (process.isAlive) process.destroyForcibly() }
+        // Shizuku Process 代理的 isAlive() 对存活进程抛 "process hasn't exited"；
+        // 这里无条件尝试 destroy/destroyForcibly（内部对已退出进程是安全的 no-op）。
+        runCatching { process.destroy() }
+        runCatching { process.destroyForcibly() }
     }
 
     private fun terminateAndReap(
@@ -477,15 +549,22 @@ internal class ShellProcessSupervisor(
             command
         }
         val process = runCatching {
-            val builder = if (metadata.identity == "root") {
-                ProcessBuilder("su", "-c", guardedCommand)
+            if (metadata.identity == "root" && !rootAvailable() && ShizukuAccess.isGranted) {
+                // 无 root 有 Shizuku：App uid 无法 kill shell 进程，必须用 Shizuku shell 执行。
+                ShizukuAccess.newProcess(
+                    arrayOf("/system/bin/sh", "-c", guardedCommand), null, null,
+                ) ?: throw IllegalStateException("SHIZUKU_PROCESS_UNAVAILABLE")
             } else {
-                ProcessBuilder("sh", "-c", guardedCommand)
+                val builder = if (metadata.identity == "root") {
+                    ProcessBuilder("su", "-c", guardedCommand)
+                } else {
+                    ProcessBuilder("sh", "-c", guardedCommand)
+                }
+                builder
+                    .redirectOutput(File("/dev/null"))
+                    .redirectError(File("/dev/null"))
+                    .start()
             }
-            builder
-                .redirectOutput(File("/dev/null"))
-                .redirectError(File("/dev/null"))
-                .start()
         }.getOrNull() ?: return
         runCatching { process.outputStream.close() }
         val finished = runCatching {

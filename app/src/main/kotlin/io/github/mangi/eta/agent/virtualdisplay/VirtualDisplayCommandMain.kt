@@ -81,8 +81,8 @@ internal object VirtualDisplayCommandMain {
     fun main(args: Array<String>) {
         try {
             val uid = Process.myUid()
-            if (uid != Process.ROOT_UID && uid != Process.SYSTEM_UID) {
-                println(RESULT_PREFIX + JSONObject().put("ok", false).put("code", "ROOT_REQUIRED"))
+            if (uid != Process.ROOT_UID && uid != Process.SYSTEM_UID && uid != Process.SHELL_UID) {
+                println(RESULT_PREFIX + JSONObject().put("ok", false).put("code", "PRIVILEGE_REQUIRED"))
                 exitProcess(1)
             }
             exemptHiddenApis()
@@ -108,7 +108,8 @@ internal object VirtualDisplayCommandMain {
                 RESULT_PREFIX + JSONObject()
                     .put("ok", false)
                     .put("code", "BRIDGE_ERROR")
-                    .put("type", t.javaClass.simpleName),
+                    .put("type", t.javaClass.simpleName)
+                    .put("message", t.message),
             )
             exitProcess(1)
         }
@@ -127,10 +128,20 @@ internal object VirtualDisplayCommandMain {
             exitProcess(1)
         }
 
-        // 优先切换至 SYSTEM_UID (1000) 以通过 DisplayManagerService 对 ADD_TRUSTED_DISPLAY 与 CAPTURE_VIDEO_OUTPUT 的校验
-        switchToSystemUidIfPossible()
+        // 是否特权进程（root/system）。root 会切到 system uid 走原来的 system context；
+        // shell（Shizuku）保持 uid 2000，用 FakeContext 建屏，校验降级为宽松档。
+        val originalUid = Process.myUid()
+        val privileged = originalUid == Process.ROOT_UID || originalUid == Process.SYSTEM_UID
+        if (privileged) {
+            // 切换至 SYSTEM_UID (1000) 以通过 DisplayManagerService 对 ADD_TRUSTED_DISPLAY 与 CAPTURE_VIDEO_OUTPUT 的校验
+            switchToSystemUidIfPossible()
+        }
 
-        val virtualDisplay = createTrustedVirtualDisplay(surface, width, height, densityDpi)
+        val virtualDisplay = if (privileged) {
+            createTrustedVirtualDisplay(surface, width, height, densityDpi)
+        } else {
+            createShellVirtualDisplay(surface, width, height, densityDpi)
+        }
         if (virtualDisplay == null) {
             surface.release()
             println(RESULT_PREFIX + JSONObject().put("ok", false).put("code", "CREATE_DISPLAY_FAILED"))
@@ -148,7 +159,7 @@ internal object VirtualDisplayCommandMain {
         retainedVirtualDisplay = virtualDisplay
         retainedSurface = surface
         val displayFlags = virtualDisplay.display.flags
-        if (!CanvasRoutingPolicy.hasRequiredDisplayFlags(displayFlags)) {
+        if (privileged && !CanvasRoutingPolicy.hasRequiredDisplayFlags(displayFlags)) {
             releaseRetainedDisplay()
             println(
                 RESULT_PREFIX + JSONObject()
@@ -161,18 +172,30 @@ internal object VirtualDisplayCommandMain {
             )
             exitProcess(1)
         }
-        val imePolicyResult = applyDisplayImePolicyHide(displayId)
-        if (!imePolicyResult.ok) {
-            releaseRetainedDisplay()
-            val errorJson = JSONObject()
-                .put("ok", false)
-                .put("code", "DISPLAY_ISOLATION_UNAVAILABLE")
-                .put("reason", imePolicyResult.reason)
-                .put("uid", Process.myUid())
-            imePolicyResult.actualPolicy?.let { errorJson.put("actual_policy", it) }
-            imePolicyResult.errorType?.let { errorJson.put("error_type", it) }
-            println(RESULT_PREFIX + errorJson)
-            exitProcess(1)
+        if (!privileged && !CanvasRoutingPolicy.hasRequiredDisplayFlags(displayFlags)) {
+            // shell 建屏拿不到全部受信任标志时仍放行：agent 走定向 input -d 注入，
+            // 不依赖 OWN_FOCUS；代价是手动接管跟手性可能略降、IME 不隔离。
+            android.util.Log.w("EtaShell", "shell virtual display missing flags: " +
+                CanvasRoutingPolicy.missingDisplayFlagsDescription(displayFlags))
+        }
+        if (privileged) {
+            val imePolicyResult = applyDisplayImePolicyHide(displayId)
+            if (!imePolicyResult.ok) {
+                releaseRetainedDisplay()
+                val errorJson = JSONObject()
+                    .put("ok", false)
+                    .put("code", "DISPLAY_ISOLATION_UNAVAILABLE")
+                    .put("reason", imePolicyResult.reason)
+                    .put("uid", Process.myUid())
+                imePolicyResult.actualPolicy?.let { errorJson.put("actual_policy", it) }
+                imePolicyResult.errorType?.let { errorJson.put("error_type", it) }
+                println(RESULT_PREFIX + errorJson)
+                exitProcess(1)
+            }
+        } else {
+            // shell 下 setDisplayImePolicy 需 system 身份，尝试但不作为硬门槛。
+            runCatching { applyDisplayImePolicyHide(displayId) }
+                .onFailure { android.util.Log.w("EtaShell", "shell IME isolation skipped") }
         }
 
         println("$READY_PREFIX$displayId")
@@ -310,8 +333,9 @@ internal object VirtualDisplayCommandMain {
 
         return try {
             val provider = holder.javaClass.getField("provider").get(holder) ?: return null
+            val attributionPkg = if (Process.myUid() == Process.SHELL_UID) "com.android.shell" else "root"
             val attribution = android.content.AttributionSource.Builder(Process.myUid())
-                .setPackageName("root")
+                .setPackageName(attributionPkg)
                 .build()
             val extras = AccessibilityProtectionProtocol.request().apply {
                 putString(AccessibilityProtectionProtocol.EXTRA_SURFACE_TOKEN, surfaceToken)
@@ -383,6 +407,42 @@ internal object VirtualDisplayCommandMain {
             val dm = systemContext.getSystemService(android.hardware.display.DisplayManager::class.java)
             dm?.createVirtualDisplay(config)
         }
+    }.getOrNull()
+
+    /**
+     * shell（Shizuku）身份建屏：使用 FakeContext 伪装 com.android.shell，
+     * 走公开 DisplayManager.createVirtualDisplay + flag 常量（DSH/Operit 实机验证路径）。
+     * root/system 场景仍走 [createTrustedVirtualDisplay] 的 system context 路径。
+     */
+    private fun createShellVirtualDisplay(
+        surface: Surface,
+        width: Int,
+        height: Int,
+        densityDpi: Int,
+    ): android.hardware.display.VirtualDisplay? = runCatching {
+        Workarounds.apply()
+        val context = FakeContext.get()
+        fun flag(name: String): Int = runCatching {
+            android.hardware.display.DisplayManager::class.java.getField(name).getInt(null)
+        }.getOrDefault(0)
+
+        var flags = flag("VIRTUAL_DISPLAY_FLAG_PUBLIC") or
+            flag("VIRTUAL_DISPLAY_FLAG_PRESENTATION") or
+            flag("VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY") or
+            flag("VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH") or
+            flag("VIRTUAL_DISPLAY_FLAG_TRUSTED") or
+            flag("VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP") or
+            flag("VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED") or
+            flag("VIRTUAL_DISPLAY_FLAG_TOUCH_FEEDBACK_DISABLED") or
+            flag("VIRTUAL_DISPLAY_FLAG_OWN_FOCUS")
+
+        val ctor = android.hardware.display.DisplayManager::class.java
+            .getDeclaredConstructor(android.content.Context::class.java)
+        ctor.isAccessible = true
+        val dm = ctor.newInstance(context)
+        dm.createVirtualDisplay(CanvasRoutingPolicy.VIRTUAL_DISPLAY_NAME, width, height, densityDpi, surface, flags)
+    }.onFailure { t ->
+        android.util.Log.w("EtaShell", "shell createVirtualDisplay failed: ${t.javaClass.simpleName}")
     }.getOrNull()
 
     private fun moveTaskToMainDisplay(request: JSONObject): JSONObject {

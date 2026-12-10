@@ -146,6 +146,7 @@ internal object AgentModelClient {
             skillContext,
             memoryContext,
             rootAvailable = initialCapabilities.rootAvailable,
+            privilegedShell = initialCapabilities.privilegedShell,
             roleplayContext = roleplayContext,
             executionContext = executionContext,
             extraSystemContext = extraSystemContext,
@@ -170,13 +171,14 @@ internal object AgentModelClient {
         val transcript = mutableListOf<AgentMessage>()
         // 旧 history 中的无效消息可能在组装时被跳过，系统边界不能由 history 条数倒推。
         val systemCount = AgentPromptBuilder.buildSystemMessages(
-            config,
-            skillContext,
-            memoryContext,
-            initialCapabilities.rootAvailable,
-            roleplayContext,
-            executionContext,
-            extraSystemContext,
+            config = config,
+            skillContext = skillContext,
+            memoryContext = memoryContext,
+            rootAvailable = initialCapabilities.rootAvailable,
+            privilegedShell = initialCapabilities.privilegedShell,
+            roleplayContext = roleplayContext,
+            executionContext = executionContext,
+            extraSystemContext = extraSystemContext,
         ).size
         fun toolsFor(capabilities: AgentToolCapabilities): List<AgentToolDefinition> {
             if (rewriteReply) return emptyList()
@@ -210,17 +212,18 @@ internal object AgentModelClient {
             )
         )
         // 工具目录与系统提示都是请求前缀，按轮重算会让一次瞬时状态抖动废掉整段缓存。
-        // Root 授权真正变化时整体重建；其余能力只增不减：短暂不可用的工具仍保留，执行时自行报告错误码。
-        var promptRootAvailable = initialCapabilities.rootAvailable
+        // 特权 shell（root 或 Shizuku）真正变化时整体重建；其余能力只增不减。
+        var promptPrivilegedShell = initialCapabilities.privilegedShell
         var publishedTools = tools
         fun toolsForRound(): List<AgentToolDefinition> {
             val capabilities = capabilitiesProvider()
-            if (capabilities.rootAvailable != promptRootAvailable) {
+            if (capabilities.privilegedShell != promptPrivilegedShell) {
                 val systemMessages = AgentPromptBuilder.buildSystemMessages(
                     config,
                     skillContext,
                     memoryContext,
                     capabilities.rootAvailable,
+                    capabilities.privilegedShell,
                     roleplayContext,
                     executionContext,
                     extraSystemContext,
@@ -228,7 +231,7 @@ internal object AgentModelClient {
                 for (index in systemMessages.indices) {
                     messages[index] = systemMessages[index]
                 }
-                promptRootAvailable = capabilities.rootAvailable
+                promptPrivilegedShell = capabilities.privilegedShell
                 publishedTools = toolsFor(capabilities)
                 return publishedTools
             }
