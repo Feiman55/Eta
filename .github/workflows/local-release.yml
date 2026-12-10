@@ -1,8 +1,8 @@
 name: Local Release APK
 
-# [Eta-Fork] 让 Actions 列表直接显示本次提交说明（push 触发取 commit message 首行；
-# 手动触发回退为分支 + 短 SHA），避免每次都只看到 "Local Release APK"。
-run-name: ${{ github.event.head_commit.message || format('手动构建 {0} @ {1}', github.ref_name, github.sha) }}
+# [Eta-Fork] Actions 列表直接显示分支与构建说明，避免分不清哪个构建对应哪个分支。
+# push 触发：显示「分支名 · 提交说明」；手动触发：显示「手动构建 · 分支名 @ 短SHA」。
+run-name: ${{ github.event.head_commit.message && format('{0} · {1}', github.ref_name, github.event.head_commit.message) || format('手动构建 · {0} @ {1}', github.ref_name, github.sha) }}
 
 # 仅构建签名 Release APK，跳过 lint/单测，用于自编译分发。
 # 与上游 android-release.yml 独立，新增文件不影响同步。
@@ -10,6 +10,7 @@ on:
   push:
     branches:
       - local/voice-tile
+      - local/shizuku-vdisplay
   workflow_dispatch:
 
 permissions:
