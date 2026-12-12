@@ -106,7 +106,8 @@ internal class McpExternalSession(
         }
         if (!AgentToolRequirements.requiresAccessibility(toolName)) return ToolExecutionDecision.Allow
         val accessibility = AgentAccessibilityKeeper.ensureEnabledForGuiOperation(appContext)
-        return if (accessibility.available) {
+        // 无障碍不可用时，若有真 root 兜底则放行，由 RootShellDeviceController 在执行层降级处理。
+        return if (accessibility.available || RootAccess.isGranted) {
             ToolExecutionDecision.Allow
         } else {
             ToolExecutionDecision.Reject(accessibility.code, accessibility.message)
