@@ -111,6 +111,8 @@ internal fun EtaVoicePanel(
     state: EtaVoiceUiState,
     input: TextFieldState,
     speech: EtaSpeechState,
+    // [Eta-Fork] 连续对话：续听开麦时复用首轮语音输入界面
+    continuousDialogue: Boolean,
     recognitionEnabled: Boolean?,
     entranceComplete: Boolean,
     onEntranceFinished: () -> Unit,
@@ -296,6 +298,8 @@ internal fun EtaVoicePanel(
                 input = input,
                 speech = speech,
                 speechLevel = speechLevel,
+                // [Eta-Fork] 连续对话：续听开麦时复用首轮语音输入界面
+                continuousDialogue = continuousDialogue,
                 recognitionEnabled = recognitionEnabled == true,
                 inputFocusRequestKey = inputFocusRequestKey,
                 onInputFocus = onInputFocus,
@@ -338,6 +342,8 @@ private fun BoxScope.AssistantPanel(
     input: TextFieldState,
     speech: EtaSpeechState,
     speechLevel: () -> Float,
+    // [Eta-Fork] 连续对话：续听开麦时复用首轮语音输入界面
+    continuousDialogue: Boolean,
     recognitionEnabled: Boolean,
     inputFocusRequestKey: Int,
     onInputFocus: () -> Unit,
@@ -649,7 +655,8 @@ private fun BoxScope.AssistantPanel(
                 if (sheetAlpha > 0f) {
                     drawRect(
                         colors.content.copy(
-                            alpha = colors.content.alpha * sheetAlpha,
+                            // [Eta-Fork] 叠加 EtaVoiceForkTuning.SHEET_ALPHA（上游原为完全不透明）
+                            alpha = colors.content.alpha * sheetAlpha * EtaVoiceForkTuning.SHEET_ALPHA,
                         ),
                     )
                 }
@@ -747,6 +754,8 @@ private fun BoxScope.AssistantPanel(
             input = input,
             speech = speech,
             speechLevel = speechLevel,
+            // [Eta-Fork] 连续对话：续听开麦时复用首轮语音输入界面
+            continuousDialogue = continuousDialogue,
             recognitionEnabled = recognitionEnabled,
             inputFocusRequestKey = inputFocusRequestKey,
             onInputFocus = onInputFocus,
@@ -955,5 +964,6 @@ private fun assistantBaseHeightPx(
 ): Float {
     if (messages.isEmpty()) return 0f
     // 回复增量只改变列表内容，不重新估算浮窗高度，避免与跟底滚动互相追赶。
-    return (304f * density).coerceAtMost(maxHeightPx)
+    // [Eta-Fork] 初始高度改由 EtaVoiceForkTuning 统一控制（上游原值 304f）
+    return (EtaVoiceForkTuning.BASE_HEIGHT_DP * density).coerceAtMost(maxHeightPx)
 }

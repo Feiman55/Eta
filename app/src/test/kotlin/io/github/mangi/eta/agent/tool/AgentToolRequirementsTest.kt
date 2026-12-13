@@ -76,6 +76,19 @@ class AgentToolRequirementsTest {
     }
 
     @Test
+    fun rootWithoutAccessibilityStillExposesGuiTools() {
+        // Root 已授权但无障碍未开启：特权 shell 兜底，GUI 工具仍暴露且投影通过。
+        val rootOnly = AgentToolCapabilities(rootAvailable = true, accessibilityAvailable = false)
+        assertEquals(null, rootOnly.unavailableCode("observe_screen"))
+        assertTrue(setOf("observe_screen", "tap", "type_text", "press_key").all {
+            it in rootOnly.project(catalog(root = true)).names()
+        })
+        // 两者皆无时维持拒绝。
+        val noPrivilege = AgentToolCapabilities(rootAvailable = false, accessibilityAvailable = false)
+        assertEquals("ACCESSIBILITY_UNAVAILABLE", noPrivilege.unavailableCode("observe_screen"))
+    }
+
+    @Test
     fun rootOnlyToolsAndPrivilegedKeysAreDeniedWithoutRoot() {
         assertTrue(AgentToolRequirements.rootDenied("press_key", JSONObject().put("button", "PASTE"), false))
         assertTrue(AgentToolRequirements.rootDenied("set_setting", JSONObject(), false))

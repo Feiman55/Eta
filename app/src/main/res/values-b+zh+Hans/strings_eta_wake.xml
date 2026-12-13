@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- [Eta-Fork] 语音唤醒相关文案，独立文件便于整体删除 -->
+<resources>
+    <string name="wake_word_title">语音唤醒</string>
+    <string name="wake_word_description">开关打开期间持续监听唤醒词。识别完全在本地完成，音频不会上传。</string>
+    <string name="wake_word_toggle">启用语音唤醒</string>
+    <string name="wake_word_status_on">正在监听。关闭开关即可停止并释放模型。</string>
+    <string name="wake_word_status_off">已停止。开关关闭时不占用麦克风。</string>
+    <string name="wake_word_presets_title">唤醒词</string>
+    <string name="wake_word_preset_item">%1$s（阈值 %2$s）</string>
+    <string name="wake_word_note">熄屏时仍会持续监听。Android 要求后台使用麦克风时必须显示一条常驻通知。</string>
+    <string name="wake_word_channel_name">语音唤醒</string>
+    <string name="wake_word_notification_title">语音唤醒已开启</string>
+    <string name="wake_word_notification_text">说出唤醒词即可唤起 Eta</string>
+    <string name="wake_word_action_stop">关闭</string>
+    <string name="wake_word_settings_title">语音唤醒</string>
+    <string name="wake_word_model_section">唤醒模型</string>
+    <string name="wake_word_model_not_installed">未安装</string>
+    <string name="wake_word_model_installed">已安装（占用 %1$s MB）</string>
+    <string name="wake_word_model_download">下载模型</string>
+    <string name="wake_word_model_delete">删除模型</string>
+    <string name="wake_word_model_downloading">下载中 %1$d%%</string>
+    <string name="wake_word_model_extracting">正在解压…</string>
+    <string name="wake_word_model_failed">下载失败：%1$s</string>
+    <string name="wake_word_model_delete_failed">删除模型失败</string>
+    <string name="wake_word_model_required">请先下载唤醒模型</string>
+    <string name="wake_word_toggle_section">开关</string>
+    <string name="wake_word_keywords_section">唤醒词</string>
+    <string name="wake_word_keywords_hint">每行一个：名称|拼音token</string>
+    <string name="wake_word_keywords_save">保存</string>
+    <string name="wake_word_keywords_reset">恢复默认</string>
+    <string name="wake_word_keywords_empty">请至少填写一个唤醒词</string>
+    <string name="wake_word_keywords_unsupported">这些 token 不在模型词表中，无法使用</string>
+    <string name="wake_word_status_no_model">模型未安装，语音唤醒不可用</string>
+</resources>

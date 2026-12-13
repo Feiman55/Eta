@@ -18,6 +18,8 @@ import io.github.mangi.eta.agent.tool.personal.AgentPersonalContextTools
 /** 每轮冻结的运行条件；不包含用户开关，也不触发授权请求。 */
 internal data class AgentToolCapabilities(
     val rootAvailable: Boolean,
+    /** 特权 shell 可用：真 root，或 Shizuku 授权的特权 shell。默认跟随 root，兼容无 Shizuku 的构建。 */
+    val privilegedShell: Boolean = rootAvailable,
     val rootState: RootAccessState? = null,
     val lsposedAvailable: Boolean = false,
     val accessibilityAvailable: Boolean = true,
@@ -40,7 +42,11 @@ internal data class AgentToolCapabilities(
         if (requirement.rootRequirement == RootRequirement.REQUIRED && !rootAvailable) return "ROOT_REQUIRED"
         if (requirement.lsposedRequirement == LsposedRequirement.REQUIRED && !lsposedAvailable) return "LSPOSED_REQUIRED"
         if (requirement.colorOs && !colorOs) return "DEVICE_UNSUPPORTED"
-        if (requirement.accessibility && !accessibilityAvailable && !accessibilityRecoveryAvailable) {
+        // 无障碍不可用时，若有特权 shell（root 或 Shizuku）兜底，仍保留 GUI 工具暴露，
+        // 由 RootShellDeviceController 在执行层降级处理（uiautomator 节点 + shell input）。
+        if (requirement.accessibility && !accessibilityAvailable && !accessibilityRecoveryAvailable &&
+            !privilegedShell
+        ) {
             return "ACCESSIBILITY_UNAVAILABLE"
         }
         return when (requirement.systemAccess) {
