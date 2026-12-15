@@ -29,15 +29,28 @@ internal class BoundedRootCommandExecutor(
     ): Result {
         if (input != null && input.size > 128 * 1024) return Result.failed("ROOT_INPUT_LIMIT")
         if (closed.get()) return Result.failed("ROOT_EXECUTOR_CLOSED")
-        if (!rootAvailable()) return Result.failed("ROOT_REQUIRED")
-        val envelope = RootCommandEnvelope(command)
-        val process = runCatching {
-            ProcessBuilder("su", "-c", envelope.script)
-                .redirectErrorStream(false)
-                .start()
+        val useShizuku = !rootAvailable() && ShizukuAccess.isGranted
+        if (!rootAvailable() && !useShizuku) return Result.failed("ROOT_REQUIRED")
+        val started = runCatching {
+            if (useShizuku) {
+                // 无 root 有 Shizuku：以 shell(uid 2000) 身份执行同一条固定命令。
+                // envelope 必须放行 shell，否则 uid 0 检查会 exit 77 使命令根本不执行。
+                val shellEnvelope = RootCommandEnvelope(command, allowShell = true)
+                ShizukuAccess.newProcess(
+                    arrayOf("/system/bin/sh", "-c", shellEnvelope.script), null, null,
+                )?.let { it to shellEnvelope }
+                    ?: throw IllegalStateException("SHIZUKU_PROCESS_UNAVAILABLE")
+            } else {
+                val rootEnvelope = RootCommandEnvelope(command)
+                ProcessBuilder("su", "-c", rootEnvelope.script)
+                    .redirectErrorStream(false)
+                    .start()
+                    .let { it to rootEnvelope }
+            }
         }.getOrElse {
-            return Result.failed("ROOT_UNAVAILABLE")
+            return Result.failed(if (useShizuku) "SHIZUKU_UNAVAILABLE" else "ROOT_UNAVAILABLE")
         }
+        val (process, envelope) = started
         if (!activeProcesses.add(process) || closed.get()) {
             terminate(process)
             return Result.failed("ROOT_EXECUTOR_CLOSED")
@@ -58,15 +71,17 @@ internal class BoundedRootCommandExecutor(
                 process.outputStream.close()
                 null
             } else ioPool.submit { process.outputStream.use { it.write(input) } }
-            val completed = runCatching {
-                process.waitFor(timeoutMillis.coerceIn(500L, MAX_TIMEOUT_MS), TimeUnit.MILLISECONDS)
-            }.getOrDefault(false)
+
+            // ShizukuRemoteProcess 的 waitFor/isAlive 对存活进程会抛
+            // "process hasn't exited"，不能作为完成判据（否则命令其实已执行完仍被判超时）。
+            // 改为：等待输出流读到 EOF（进程退出即关闭管道），这是虚拟屏已验证的方式。
+            val stdoutRead = runCatching { stdoutFuture.get(timeoutMillis.coerceIn(500L, MAX_TIMEOUT_MS), TimeUnit.MILLISECONDS) }.getOrNull()
+            val stderrRead = runCatching { stderrFuture.get(IO_JOIN_TIMEOUT_MS, TimeUnit.MILLISECONDS) }.getOrNull()
+            val completed = stdoutRead != null && stderrRead != null
             if (!completed) {
                 terminate(process)
             }
-            val stdoutRead = runCatching { stdoutFuture.get(IO_JOIN_TIMEOUT_MS, TimeUnit.MILLISECONDS) }.getOrNull()
             val stdout = stdoutRead ?: BoundedOutput.EMPTY
-            val stderrRead = runCatching { stderrFuture.get(IO_JOIN_TIMEOUT_MS, TimeUnit.MILLISECONDS) }.getOrNull()
             val stderr = stderrRead ?: BoundedOutput.EMPTY
             val rootOutput = envelope.inspect(stderr.text)
             val inputWritten = inputFuture == null || runCatching { inputFuture.get(IO_JOIN_TIMEOUT_MS, TimeUnit.MILLISECONDS) }.isSuccess
@@ -76,7 +91,9 @@ internal class BoundedRootCommandExecutor(
                 return Result.failed("ROOT_REQUIRED")
             }
             Result(
-                exitCode = if (completed) runCatching { process.exitValue() }.getOrDefault(-1) else -2,
+                // 输出流 EOF 即进程退出，此时读取真实退出码，保留命令结果语义。
+                exitCode = if (!completed) -2 else
+                    runCatching { process.exitValue() }.getOrDefault(if (rootOutput.granted) 0 else -1),
                 stdout = stdout.text,
                 stderr = rootOutput.stderr,
                 timedOut = !completed,
@@ -108,11 +125,14 @@ internal class BoundedRootCommandExecutor(
     }
 
     private fun terminate(process: Process) {
-        if (process.isAlive) {
+        // Shizuku Process 代理的 isAlive() 内部走 exitValue()，对已结束/存活进程都可能抛
+        // "process hasn't exited"；finally 里任何异常都会覆盖正常结果，必须用安全判断。
+        fun alive(): Boolean = runCatching { process.isAlive }.getOrDefault(false)
+        if (alive()) {
             runCatching { process.destroy() }
             runCatching { process.waitFor(250L, TimeUnit.MILLISECONDS) }
         }
-        if (process.isAlive) runCatching { process.destroyForcibly() }
+        if (alive()) runCatching { process.destroyForcibly() }
         runCatching { process.outputStream.close() }
         runCatching { process.inputStream.close() }
         runCatching { process.errorStream.close() }

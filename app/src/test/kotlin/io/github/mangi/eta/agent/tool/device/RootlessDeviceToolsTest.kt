@@ -26,7 +26,7 @@ import org.robolectric.annotation.Config
 class RootlessDeviceToolsTest {
     @Test
     fun disconnectedGuiFailsBeforeShellAndDoesNotPublishObservation() {
-        val controller = RootShellDeviceController(NoOpLogger, rootAvailable = { false })
+        val controller = RootShellDeviceController(NoOpLogger, rootAvailable = { false }, privilegedShell = { false })
         val observation = controller.observe(true, true, 60)
         assertEquals("ACCESSIBILITY_UNAVAILABLE", JSONObject(observation.content).getString("code"))
         assertNull(observation.elementObservation)

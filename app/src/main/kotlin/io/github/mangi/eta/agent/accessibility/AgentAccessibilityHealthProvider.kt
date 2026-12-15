@@ -17,7 +17,8 @@ class AgentAccessibilityHealthProvider : ContentProvider() {
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
         val callingUid = Binder.getCallingUid()
         if (
-            (callingUid == Process.SYSTEM_UID || callingUid == Process.ROOT_UID) &&
+            (callingUid == Process.SYSTEM_UID || callingUid == Process.ROOT_UID ||
+                callingUid == Process.SHELL_UID) &&
             method == AccessibilityProtectionProtocol.VIRTUAL_DISPLAY_SURFACE_METHOD &&
             AccessibilityProtectionProtocol.hasSupportedVersion(extras)
         ) {

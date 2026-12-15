@@ -9,6 +9,7 @@ import io.github.mangi.eta.agent.device.BoundedRootCommandExecutor
 import io.github.mangi.eta.agent.device.DeviceControlUnavailableException
 import io.github.mangi.eta.agent.device.LocalNetworkPermission
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.device.ShizukuAccess
 import io.github.mangi.eta.agent.device.RootShellDeviceController
 import io.github.mangi.eta.agent.media.ModelImageBudget
 import io.github.mangi.eta.agent.model.AgentScreenObservationContract
@@ -119,6 +120,7 @@ internal class AgentLocalTools(
         screenshotExcludedPackages = screenshotExcludedPackages,
         rootAvailable = rootAvailable,
         supportsImageInput = supportsImageInput,
+        privilegedShell = { ShizukuAccess.isPrivilegedShellAvailable() },
     )
     private val rootCommandExecutor = BoundedRootCommandExecutor(logger, rootAvailable = rootAvailable)
     private val structuredDeviceTools = AgentStructuredDeviceTools(
@@ -224,9 +226,11 @@ internal class AgentLocalTools(
             val effectiveName = resolved.legacyName
             val args = resolved.legacyArgs
             if (AgentToolRequirements.find(effectiveName) != null &&
-                AgentToolRequirements.rootDenied(effectiveName, args, rootAvailable())
+                AgentToolRequirements.rootDenied(
+                    effectiveName, args, rootAvailable(), ShizukuAccess.isPrivilegedShellAvailable(),
+                )
             ) {
-                return@runCatching textResult(errorResult("ROOT_REQUIRED", "此操作需要 Root 授权，本次未执行"))
+                return@runCatching textResult(errorResult("ROOT_REQUIRED", "此操作需要 Root 或 Shizuku 授权，本次未执行"))
             }
             if (!isToolEnabled(toolCall.name) || (effectiveName != toolCall.name && !isToolEnabled(effectiveName))) {
                 return@runCatching AgentModelClient.ToolResult(

@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.view.Display
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityKeeper
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.device.ShizukuAccess
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.agent.runtime.GuiControlCoordinator
@@ -106,8 +107,8 @@ internal class McpExternalSession(
         }
         if (!AgentToolRequirements.requiresAccessibility(toolName)) return ToolExecutionDecision.Allow
         val accessibility = AgentAccessibilityKeeper.ensureEnabledForGuiOperation(appContext)
-        // 无障碍不可用时，若有真 root 兜底则放行，由 RootShellDeviceController 在执行层降级处理。
-        return if (accessibility.available || RootAccess.isGranted) {
+        // 无障碍不可用时，若有特权 shell（root 或 Shizuku）兜底则放行，由 RootShellDeviceController 在执行层降级处理。
+        return if (accessibility.available || ShizukuAccess.isPrivilegedShellAvailable()) {
             ToolExecutionDecision.Allow
         } else {
             ToolExecutionDecision.Reject(accessibility.code, accessibility.message)

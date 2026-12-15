@@ -251,6 +251,15 @@
             android:grantUriPermissions="false"
             android:permission="android.permission.MANAGE_ACCESSIBILITY" />
 
+        <!-- [Shizuku] binder 通过此 ContentProvider 自动连接；provider AAR 不自带声明，必须手动声明。 -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
         <receiver
             android:name=".agent.scheduler.ScheduledTaskAlarmReceiver"
             android:exported="false" />

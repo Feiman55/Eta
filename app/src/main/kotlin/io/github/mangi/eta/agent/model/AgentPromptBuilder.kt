@@ -105,6 +105,7 @@ internal object AgentPromptBuilder {
         skillContext: SkillContext,
         memoryContext: AgentMemoryContext = AgentMemoryContext.DISABLED,
         rootAvailable: Boolean = false,
+        privilegedShell: Boolean = rootAvailable,
         roleplayContext: RoleplayRunContext? = null,
         executionContext: TerminalExecutionContext? = null,
         extraSystemContext: String = "",
@@ -117,6 +118,7 @@ internal object AgentPromptBuilder {
                 skillContext = skillContext,
                 memoryContext = memoryContext,
                 rootAvailable = rootAvailable,
+                privilegedShell = privilegedShell,
                 roleplayContext = roleplayContext,
                 executionContext = executionContext,
                 extraSystemContext = extraSystemContext,
@@ -142,6 +144,7 @@ internal object AgentPromptBuilder {
         skillContext: SkillContext,
         memoryContext: AgentMemoryContext,
         rootAvailable: Boolean,
+        privilegedShell: Boolean = rootAvailable,
         roleplayContext: RoleplayRunContext? = null,
         executionContext: TerminalExecutionContext? = null,
         extraSystemContext: String = "",
@@ -170,6 +173,7 @@ internal object AgentPromptBuilder {
                 buildCoreSystemPrompt(
                     config = config,
                     rootAvailable = rootAvailable,
+                    privilegedShell = privilegedShell,
                     roleplayContext = roleplayContext,
                     deviceProfile = deviceProfile,
                     hasPhoneContextTools = hasPhoneContextTools,
@@ -201,6 +205,7 @@ internal object AgentPromptBuilder {
     private fun buildCoreSystemPrompt(
         config: AgentModelClient.ModelConfig,
         rootAvailable: Boolean,
+        privilegedShell: Boolean = rootAvailable,
         roleplayContext: RoleplayRunContext?,
         deviceProfile: AgentDeviceProfile?,
         hasPhoneContextTools: Boolean,
@@ -222,8 +227,13 @@ internal object AgentPromptBuilder {
         appendLine("- 运行载体：Eta，开源第三方 Android 系统级 AI Agent（作者 Mangi-11 / 蛮吉，https://github.com/Mangi-11/Eta），目标是做出大模型时代真正的 AI 手机体验。深度适配 ColorOS、HyperOS 等 ROM，支持原生电源键唤醒、后台虚拟屏、小布记忆与全方位手机个人上下文。")
         appendLine("- 当前配置的模型：${JSONObject.quote(config.model)}。被问及所用模型时以此为准，不据别名臆测版本、能力或知识截止日期，也不沿用历史消息中的旧身份。")
         val deviceSummary = deviceProfile?.formatSummary()?.takeIf { it.isNotBlank() } ?: "Android 手机"
-        val rootSummary = if (rootAvailable) "Root 已授权" else "Root 未确认"
+        val rootSummary = if (rootAvailable) "Root 授权已确认" else if (privilegedShell) "特权 Shell（Shizuku）授权" else "Root 未确认"
         appendLine("- 当前设备：$deviceSummary | $rootSummary")
+        if (privilegedShell && !rootAvailable) {
+            appendLine("- 设备已获得特权 Shell（Shizuku）授权：get_logcat、set_setting、set_device_state、app_state_control、top_memory_apps 等系统命令工具可用；其他应用的私有目录与数据库仍需真正的 Root。")
+        } else if (!privilegedShell) {
+            appendLine("- 当前尚未确认可用的设备 Root 或特权 Shell 授权，这不代表设备不支持 Root 或 Shizuku。")
+        }
         appendLine("</identity>")
 
         appendLine()

@@ -52,7 +52,9 @@ internal class RootVirtualDisplayBridge private constructor(
     private val disconnected: AtomicBoolean,
 ) {
     val isAlive: Boolean
-        get() = !disconnected.get() && process.isAlive
+        // Shizuku Process 代理的 isAlive() 在进程存活时抛 "process hasn't exited"，
+        // 以 stdout 管道存活为准；真退出时 stdout 线程会置 disconnected。
+        get() = !disconnected.get()
 
     fun close() {
         try {
@@ -64,7 +66,8 @@ internal class RootVirtualDisplayBridge private constructor(
         }
         supervisor.beginClosing()
         try {
-            if (process.isAlive) supervisor.terminateAndReap(process) else supervisor.reapProcess(process)
+            val alive = runCatching { process.isAlive }.getOrDefault(!disconnected.get())
+            if (alive) supervisor.terminateAndReap(process) else supervisor.reapProcess(process)
         } finally {
             supervisor.unregisterProcess(process)
         }
@@ -80,6 +83,28 @@ internal class RootVirtualDisplayBridge private constructor(
             rootAvailable: () -> Boolean,
             onDisconnected: (Process) -> Unit,
         ): RootVirtualDisplayBridge? {
+            // su 可能"文件存在但被拒"——ProcessBuilder 不抛异常，进程立即退出，
+            // 因此不能靠异常判断 su 可用性，必须在拿不到 READY 时改用 Shizuku 重试一次。
+            attempt(appContext, surface, width, height, densityDpi, rootAvailable, onDisconnected, forceShizuku = false)
+                ?.let { return it }
+            if (io.github.mangi.eta.agent.device.ShizukuAccess.isGranted) {
+                AndroidAgentLogger.info("Virtual display: retrying via Shizuku (su attempt failed)")
+                attempt(appContext, surface, width, height, densityDpi, rootAvailable, onDisconnected, forceShizuku = true)
+                    ?.let { return it }
+            }
+            return null
+        }
+
+        private fun attempt(
+            appContext: Context,
+            surface: android.view.Surface,
+            width: Int,
+            height: Int,
+            densityDpi: Int,
+            rootAvailable: () -> Boolean,
+            onDisconnected: (Process) -> Unit,
+            forceShizuku: Boolean,
+        ): RootVirtualDisplayBridge? {
             val token = VirtualDisplaySurfaceRegistry.register(surface)
             val supervisor = ShellProcessSupervisor(rootAvailable = rootAvailable)
             var process: Process? = null
@@ -88,7 +113,17 @@ internal class RootVirtualDisplayBridge private constructor(
                 val apkPath = appContext.applicationInfo.sourceDir
                 val command = "CLASSPATH=${DeviceToolContract.quote(apkPath)} app_process /system/bin " +
                     "io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayCommandMain"
-                val started = supervisor.startShellProcess("root", command, mergeStderr = true) ?: return null
+                val started = supervisor.startShellProcess(
+                    "root", command, mergeStderr = true, forceShizuku = forceShizuku,
+                )
+                if (started == null) {
+                    AndroidAgentLogger.warn(
+                        "Virtual display bridge: failed to start process " +
+                            "(forceShizuku=$forceShizuku root=${rootAvailable()} " +
+                            "shizuku=${io.github.mangi.eta.agent.device.ShizukuAccess.isGranted})",
+                    )
+                    return null
+                }
                 process = started
                 val readyLatch = CountDownLatch(1)
                 val disconnected = AtomicBoolean(false)
@@ -135,8 +170,11 @@ internal class RootVirtualDisplayBridge private constructor(
                     false
                 }
                 val id = resolvedDisplayId
+                // Shizuku 的 Process 代理 isAlive() 内部走 exitValue()，进程存活时抛
+                // "process hasn't exited"；用 runCatching 兜底，并以 disconnected/READY 为准。
+                val alive = runCatching { started.isAlive }.getOrDefault(!disconnected.get())
                 if (!awaited || id == null || !CanvasRoutingPolicy.isVirtualDisplay(id) ||
-                    disconnected.get() || !started.isAlive
+                    disconnected.get() || !alive
                 ) {
                     AndroidAgentLogger.warn(
                         formatFailureSummary(
@@ -144,7 +182,7 @@ internal class RootVirtualDisplayBridge private constructor(
                             awaited = awaited,
                             resolvedDisplayId = id,
                             disconnected = disconnected.get(),
-                            alive = started.isAlive,
+                            alive = runCatching { started.isAlive }.getOrDefault(!disconnected.get()),
                         ),
                     )
                     return null
@@ -160,7 +198,8 @@ internal class RootVirtualDisplayBridge private constructor(
                     supervisor.beginClosing()
                     process?.let { failed ->
                         try {
-                            if (failed.isAlive) supervisor.terminateAndReap(failed) else supervisor.reapProcess(failed)
+                            val alive = runCatching { failed.isAlive }.getOrDefault(true)
+                            if (alive) supervisor.terminateAndReap(failed) else supervisor.reapProcess(failed)
                         } finally {
                             supervisor.unregisterProcess(failed)
                         }

@@ -77,6 +77,7 @@ class AgentToolRequirementsTest {
     }
 
     @Test
+    @Test
     fun rootWithoutAccessibilityStillExposesGuiTools() {
         // Root 已授权但无障碍未开启：特权 shell 兜底，GUI 工具仍暴露且投影通过。
         val rootOnly = AgentToolCapabilities(rootAvailable = true, accessibilityAvailable = false)
@@ -90,10 +91,43 @@ class AgentToolRequirementsTest {
     }
 
     @Test
+    fun shellToolsNeedPrivilegedShellButNotRealRoot() {
+        // get_logcat / set_setting 等已归为 SHELL：特权 shell（root 或 Shizuku）即可。
+        assertTrue(AgentToolRequirements.rootDenied("get_logcat", JSONObject(), false, false))
+        assertFalse(AgentToolRequirements.rootDenied("get_logcat", JSONObject(), false, true))
+        assertFalse(AgentToolRequirements.rootDenied("set_setting", JSONObject(), false, true))
+        // 真 root 专属工具即便有 Shizuku 也不能放行。
+        assertTrue(AgentToolRequirements.rootDenied("search_messages", JSONObject(), false, true))
+        assertFalse(AgentToolRequirements.rootDenied("search_messages", JSONObject(), true, true))
+        val projected = AgentToolRequirements.project(catalog(root = true), rootAvailable = true)
+        assertTrue("get_logcat" in projected.names())
+        assertTrue("set_setting" in projected.names())
+        assertTrue("search_messages" in projected.names())
+    }
+
+    @Test
     fun rootOnlyToolsAndPrivilegedKeysAreDeniedWithoutRoot() {
         assertTrue(AgentToolRequirements.rootDenied("press_key", JSONObject().put("button", "PASTE"), false))
         assertTrue(AgentToolRequirements.rootDenied("set_setting", JSONObject(), false))
         assertFalse(AgentToolRequirements.rootDenied("set_setting", JSONObject(), true))
+    }
+
+    @Test
+    fun pasteIsAllowedWhenPrivilegedShellAvailable() {
+        // 无障碍缺席时 PASTE 走 shell input keyevent 279，root 或 Shizuku 任一可用即放行。
+        assertFalse(AgentToolRequirements.rootDenied(
+            "press_key", JSONObject().put("button", "PASTE"), false, true,
+        ))
+        assertFalse(AgentToolRequirements.rootDenied(
+            "press_key", JSONObject().put("button", "PASTE"), true, true,
+        ))
+        assertTrue(AgentToolRequirements.rootDenied(
+            "press_key", JSONObject().put("button", "PASTE"), false, false,
+        ))
+        // 非 PASTE 按键不受影响。
+        assertFalse(AgentToolRequirements.rootDenied(
+            "press_key", JSONObject().put("button", "BACK"), false, false,
+        ))
     }
 
     @Test

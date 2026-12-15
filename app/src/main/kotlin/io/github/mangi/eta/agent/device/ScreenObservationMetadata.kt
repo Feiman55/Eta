@@ -9,9 +9,9 @@ internal object ScreenObservationMetadata {
     fun mayUseUiAutomator(
         requested: Boolean,
         accessibilityConnected: Boolean,
-        rootAvailable: Boolean,
+        privilegedShell: Boolean,
         virtualDisplay: Boolean,
-    ): Boolean = requested && !accessibilityConnected && rootAvailable && !virtualDisplay
+    ): Boolean = requested && !accessibilityConnected && privilegedShell && !virtualDisplay
 
     /**
      * 自动截图兜底判定：仅在主动 `observe_screen` 请求了节点树、未要求截图、最终树节点为 0、

@@ -41,6 +41,24 @@ class AgentPromptBuilderTest {
     }
 
     @Test
+    fun privilegedShellPromptDoesNotClaimOnlyRootCanUseSystemTools() {
+        fun prompt(privilegedShell: Boolean) = AgentPromptBuilder.buildSystemMessages(
+            config = modelConfig("", terminalTools = true, browserTools = false),
+            skillContext = SkillContext.EMPTY,
+            memoryContext = AgentMemoryContext.DISABLED,
+            rootAvailable = false,
+            privilegedShell = privilegedShell,
+        ).systemContents().joinToString("\n")
+        val shizuku = prompt(privilegedShell = true)
+        assertTrue(shizuku.contains("特权 Shell（Shizuku）授权"))
+        assertTrue(shizuku.contains("get_logcat"))
+        assertTrue(shizuku.contains("仍需真正的 Root"))
+        val plain = prompt(privilegedShell = false)
+        assertTrue(plain.contains("尚未确认可用的设备 Root 或特权 Shell"))
+        assertFalse(plain.contains("特权 Shell（Shizuku）授权"))
+    }
+
+    @Test
     fun terminalPromptDescribesTheActualRunWorkspaceAndSeparateLifecycles() {
         val messages = AgentPromptBuilder.buildSystemMessages(
             config = modelConfig("", terminalTools = true, browserTools = false),

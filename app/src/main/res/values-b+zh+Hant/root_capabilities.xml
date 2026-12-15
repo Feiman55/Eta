@@ -12,6 +12,7 @@
     <string name="capability_root_request">授權</string>
     <string name="capability_root_refresh">重新檢查</string>
     <string name="capability_root_required">需要 Root 授權</string>
+    <string name="capability_shell_required">需要 Root 或 Shizuku 授權</string>
     <string name="capability_root_partial">目前使用一般能力，Root 可擴展操作範圍</string>
     <string name="capability_accessibility_required">開啟無障礙後可用</string>
     <string name="capability_xposed_service">LSPosed 框架</string>
