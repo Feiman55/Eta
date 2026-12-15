@@ -8,6 +8,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.device.ShizukuAccess
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
 import io.github.mangi.eta.ui.state.description
 import io.github.mangi.eta.ui.state.rememberDeviceCapabilities
 import io.github.mangi.eta.ui.components.FooterHint
@@ -29,6 +32,20 @@ fun SystemEnhanceScreen(
     val rootButtonText = stringResource(
         if (canRequestRoot) R.string.capability_root_request else R.string.capability_root_refresh,
     )
+    val shizukuState by ShizukuAccess.state.collectAsStateWithLifecycle()
+    val shizukuSummary = when {
+        shizukuState.granted -> "已授权（shell 特权可用）"
+        shizukuState.binderAlive -> "未授权，点右侧申请"
+        shizukuState.installed -> "服务未连接，请启动 Shizuku"
+        else -> "未安装 Shizuku"
+    }
+    val shizukuButtonText = if (shizukuState.granted) "刷新" else "申请授权"
+    val onShizukuAction: () -> Unit = {
+        onAction(
+            if (shizukuState.granted) AgentSystemEnhanceAction.RefreshShizuku
+            else AgentSystemEnhanceAction.RequestShizuku,
+        )
+    }
     val onRootAction: () -> Unit = {
         onAction(
             if (canRequestRoot) AgentSystemEnhanceAction.RequestRoot else AgentSystemEnhanceAction.RefreshRoot,
@@ -57,6 +74,20 @@ fun SystemEnhanceScreen(
                             minHeight = 32.dp,
                             insideMargin = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             onClick = onRootAction,
+                        )
+                    },
+                )
+                BasicComponent(
+                    title = "Shizuku（免 Root 特权）",
+                    summary = shizukuSummary,
+                    endActions = {
+                        TextButton(
+                            text = shizukuButtonText,
+                            enabled = !shizukuState.checking,
+                            minWidth = 0.dp,
+                            minHeight = 32.dp,
+                            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            onClick = onShizukuAction,
                         )
                     },
                 )

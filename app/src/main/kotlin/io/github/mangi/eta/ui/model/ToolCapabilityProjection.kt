@@ -16,13 +16,18 @@ internal fun visibleOnCurrentDevice(
     rootGranted: Boolean,
     colorOs: Boolean,
     capabilities: AgentToolCapabilities? = null,
+    privilegedShell: Boolean = rootGranted,
 ): Boolean {
     if (actualToolName(id) == "app_functions" && capabilities != null) {
         return capabilities.appFunctionsAvailable
     }
     val requirement = toolCardRequirement(id)
-    return (rootGranted || requirement.rootRequirement != RootRequirement.REQUIRED) &&
-        (colorOs || !requirement.colorOs)
+    val privilegeOk = when (requirement.rootRequirement) {
+        RootRequirement.REQUIRED -> rootGranted
+        RootRequirement.SHELL -> privilegedShell
+        else -> true
+    }
+    return privilegeOk && (colorOs || !requirement.colorOs)
 }
 
 internal fun actualToolName(id: String): String = when (id) {
@@ -36,9 +41,10 @@ internal fun projectToolGroups(
     rootGranted: Boolean,
     colorOs: Boolean,
     capabilities: AgentToolCapabilities? = null,
+    privilegedShell: Boolean = rootGranted,
 ): List<ToolGroupUi> =
     groups.map { group ->
-        group.copy(tools = group.tools.filter { showAll || visibleOnCurrentDevice(it.id, rootGranted, colorOs, capabilities) })
+        group.copy(tools = group.tools.filter { showAll || visibleOnCurrentDevice(it.id, rootGranted, colorOs, capabilities, privilegedShell) })
     }.filter { it.tools.isNotEmpty() }
 
 /** 普通权限的缺失优先给出可执行的授权入口，查看增强说明本身不会请求 Root。 */

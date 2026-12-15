@@ -169,6 +169,7 @@ internal object AgentModelClient {
             skillContext = skillContext,
             memoryContext = memoryContext,
             rootAvailable = initialCapabilities.rootAvailable,
+            privilegedShell = initialCapabilities.privilegedShell,
             roleplayContext = roleplayContext,
             executionContext = executionContext,
             extraSystemContext = extraSystemContext,
@@ -212,12 +213,12 @@ internal object AgentModelClient {
             )
         )
         // 工具目录与系统提示都是请求前缀，按轮重算会让一次瞬时状态抖动废掉整段缓存。
-        // Root 授权真正变化时整体重建；其余能力只增不减：短暂不可用的工具仍保留，执行时自行报告错误码。
-        var promptRootAvailable = initialCapabilities.rootAvailable
+        // 特权 shell（root 或 Shizuku）真正变化时整体重建；其余能力只增不减。
+        var promptPrivilegedShell = initialCapabilities.privilegedShell
         var publishedTools = tools
         fun toolsForRound(): List<AgentToolDefinition> {
             val capabilities = capabilitiesProvider()
-            if (capabilities.rootAvailable != promptRootAvailable) {
+            if (capabilities.privilegedShell != promptPrivilegedShell) {
                 publishedTools = toolsFor(capabilities)
                 val visibleNames = if (rewriteReply) emptySet() else publishedTools.mapTo(mutableSetOf()) { it.name }
                 val systemMessages = AgentPromptBuilder.buildSystemMessages(
@@ -225,6 +226,7 @@ internal object AgentModelClient {
                     skillContext,
                     memoryContext,
                     capabilities.rootAvailable,
+                    capabilities.privilegedShell,
                     roleplayContext,
                     executionContext,
                     extraSystemContext,
@@ -234,7 +236,7 @@ internal object AgentModelClient {
                 for (index in systemMessages.indices) {
                     if (index < systemCount) messages[index] = systemMessages[index]
                 }
-                promptRootAvailable = capabilities.rootAvailable
+                promptPrivilegedShell = capabilities.privilegedShell
                 return publishedTools
             }
             val published = publishedTools.mapTo(mutableSetOf()) { it.name }

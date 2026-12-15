@@ -185,7 +185,10 @@ private fun toolRequirementText(id: String, rootGranted: Boolean, capabilities: 
             else -> null
         }
     }
+    val noPrivilege = !rootGranted && !capabilities.privilegedShell
     return when {
+        noPrivilege && requirement.rootRequirement == RootRequirement.SHELL ->
+            stringResource(R.string.capability_shell_required)
         !rootGranted && requirement.rootRequirement == RootRequirement.REQUIRED -> stringResource(R.string.capability_root_required)
         !capabilities.accessibilityAvailable && requirement.accessibility -> stringResource(R.string.capability_accessibility_required)
         unavailableCode == "NOTIFICATION_ACCESS_REQUIRED" -> stringResource(R.string.capability_notification_access_required)

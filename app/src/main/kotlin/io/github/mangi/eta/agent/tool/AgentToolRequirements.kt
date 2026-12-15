@@ -7,7 +7,13 @@ import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
 import io.github.mangi.eta.agent.context.PersonalSearchTools
 
-internal enum class RootRequirement { NONE, PARTIAL, REQUIRED }
+/**
+ * 工具需要的特权级别。
+ * - NONE/PARTIAL：无需或可选增强。
+ * - SHELL：特权 shell 即可，root 或 Shizuku 任一授权都能执行。
+ * - REQUIRED：必须 uid 0（真 root），如私有数据库、chroot、mount 等。
+ */
+internal enum class RootRequirement { NONE, PARTIAL, SHELL, REQUIRED }
 internal enum class LsposedRequirement { NONE, OPTIONAL, REQUIRED }
 
 internal enum class ToolSystemAccess { NONE, NOTIFICATIONS, USAGE, LOCATION, CALENDAR_READ, CALENDAR_WRITE }
@@ -52,9 +58,12 @@ internal object AgentToolRequirements {
             "write_file", "list_directory", "read_image", "edit_file", "stat_file", "glob_files", "grep_files",
         )
         register(
+            RootRequirement.SHELL,
+            "top_memory_apps", "get_logcat", "set_setting", "set_device_state", "app_state_control",
+        )
+        register(
             RootRequirement.REQUIRED,
-            "top_memory_apps", "top_storage_apps", "wifi_credentials", "read_sms_code",
-            "get_logcat", "set_setting", "set_device_state", "app_state_control",
+            "top_storage_apps", "wifi_credentials", "read_sms_code",
             "list_alarms", "list_active_timers", "get_health_summary", "search_clipboard_history",
             "search_media", "search_audio", "search_recordings", "search_files",
             "search_calendar_events", "search_contacts", "search_call_history", "search_messages",
@@ -145,32 +154,48 @@ internal object AgentToolRequirements {
 
     fun hasForegroundIntentFallback(name: String?): Boolean = name == "set_alarm" || name == "set_timer"
 
-    fun rootDenied(name: String, arguments: JSONObject, rootAvailable: Boolean): Boolean {
+    /**
+     * rootAvailable 仅指真 root；privilegedShell 指 root 或 Shizuku 任一特权 shell。
+     * 领域工具按解析出的 legacy 工具递归判定。
+     */
+    fun rootDenied(
+        name: String,
+        arguments: JSONObject,
+        rootAvailable: Boolean,
+        privilegedShell: Boolean,
+    ): Boolean {
         if (rootAvailable) return false
         if (AgentConsolidatedTools.find(name) != null) {
             return when (val resolved = AgentConsolidatedTools.resolve(name, arguments)) {
                 is AgentConsolidatedTools.Resolution.Matched ->
-                    rootDenied(resolved.legacyName, resolved.legacyArgs, false)
+                    rootDenied(resolved.legacyName, resolved.legacyArgs, false, false)
                 is AgentConsolidatedTools.Resolution.InvalidSelector -> false
             }
         }
         if (rootRequirement(name) == RootRequirement.REQUIRED) return true
+        if (rootRequirement(name) == RootRequirement.SHELL) return !privilegedShell
         return when (name) {
-            "press_key" -> arguments.optString("button").equals("PASTE", ignoreCase = true)
+            // PASTE 在无障碍缺席时由 shell input keyevent 279 落地；任一特权 shell 可用即放行。
+            "press_key" -> arguments.optString("button").equals("PASTE", ignoreCase = true) && !privilegedShell
             else -> false
         }
     }
 
+    /** 兼容只有单一特权标记的调用：同时作为真 root 与特权 shell 判据。 */
+    fun rootDenied(name: String, arguments: JSONObject, rootAvailable: Boolean): Boolean =
+        rootDenied(name, arguments, rootAvailable, rootAvailable)
     /** 复制后收窄，不能修改下一轮或另一个 run 共用的原始 Schema。 */
     fun project(tools: JSONArray, rootAvailable: Boolean): JSONArray = JSONArray().also { result ->
         for (index in 0 until tools.length()) {
             val original = tools.getJSONObject(index)
             val name = original.getJSONObject("function").getString("name")
             val requirement = rootRequirement(name)
-            if (!rootAvailable && requirement == RootRequirement.REQUIRED) continue
+            // rootAvailable 在此表示 root 或 Shizuku 任一特权 shell 可用。
+            if (!rootAvailable && requirement in setOf(RootRequirement.SHELL, RootRequirement.REQUIRED)) continue
             val tool = if (!rootAvailable && AgentConsolidatedTools.find(name) != null) {
                 AgentConsolidatedTools.filterTool(original) { member ->
-                    rootRequirement(member.legacyName) != RootRequirement.REQUIRED
+                    rootRequirement(member.legacyName) != RootRequirement.REQUIRED &&
+                        rootRequirement(member.legacyName) != RootRequirement.SHELL
                 } ?: continue
             } else {
                 JSONObject(original.toString())

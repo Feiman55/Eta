@@ -33,6 +33,15 @@ class ToolCapabilityProjectionTest {
         }
     }
 
+    @Test fun shellToolsVisibleWithPrivilegedShellButNoRoot() {
+        assertTrue(visibleOnCurrentDevice("get_logcat", false, false, privilegedShell = true))
+        assertTrue(visibleOnCurrentDevice("set_setting", false, false, privilegedShell = true))
+        assertFalse(visibleOnCurrentDevice("get_logcat", false, false, privilegedShell = false))
+        // 真 root 专属工具不受 Shizuku 影响。
+        assertFalse(visibleOnCurrentDevice("wifi_credentials", false, false, privilegedShell = true))
+        assertTrue(visibleOnCurrentDevice("wifi_credentials", true, false, privilegedShell = true))
+    }
+
     @Test fun ordinaryPermissionsDoNotHideDiscoverableTools() {
         assertTrue(visibleOnCurrentDevice("observe_screen", false, false))
         assertTrue(visibleOnCurrentDevice("search_notification_history", false, false))
