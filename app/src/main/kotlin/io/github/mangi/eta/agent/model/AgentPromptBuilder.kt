@@ -299,7 +299,7 @@ internal object AgentPromptBuilder {
             appendLine("<gui>")
             // [Eta-Fork][LocalVision] 坐标来源优先级：无障碍节点 → 本地 OCR → 截图给大模型兜底
             if (hasLocalVisionTools) {
-                appendLine("- 默认调用 observe_screen 仅获取 UI 树，节点足够时直接用 tap_element/tap_area。节点为空、目标无法唯一定位，或界面文字可见但 UI 树缺失时，传 include_screenshot=true 看图核实（保持 include_ui_tree=true 同步刷新，禁止把新截图与旧节点混用）；此时返回的 local_ocr_hint 已附带设备端 OCR 出的屏幕文字坐标，直接用其中的 screen 坐标点击即可，无需再单独调用 local_locate 或自己数像素；仅当没有 local_ocr_hint 或其为空（纯图标、地图、颜色、二维码等无文字内容）时，才自己从截图识别坐标。")
+                appendLine("- 默认调用 observe_screen 仅获取 UI 树，节点足够时直接用 tap_element/tap_area。节点为空、目标无法唯一定位，或界面文字可见但 UI 树缺失时，传 include_screenshot=true 请求定位（保持 include_ui_tree=true 同步刷新，禁止把新截图与旧节点混用）；系统会先做设备端本地 OCR，命中时返回的 local_ocr_hint 已附带屏幕文字坐标且本轮不附截图，直接用其中的 screen 坐标点击即可，无需再单独调用 local_locate 或自己数像素，动作结果依据 after 的状态变化与 UI 树文字核对；仅当没有 local_ocr_hint 或其为空（纯图标、地图、颜色、二维码等无文字内容）时，才会附上截图供你自行识别坐标。")
             } else {
                 appendLine("- 默认调用 observe_screen 仅获取 UI 树；节点为空、目标无法唯一识别或依赖图像、地图、二维码等视觉内容时，再传 include_screenshot=true（保持 include_ui_tree=true 同步刷新，禁止把新截图与旧节点混用）。")
             }

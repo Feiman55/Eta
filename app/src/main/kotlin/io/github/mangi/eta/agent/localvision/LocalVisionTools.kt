@@ -29,28 +29,35 @@ internal object LocalVisionTools {
     private const val MAX_HINT_BOXES = 60
 
     /**
-     * [Eta-Fork][LocalVision] 观察阶段预注入：复用本次 observe_screen 已经截好的图跑本地 OCR，
-     * 把文字坐标作为 local_ocr_hint 文本字段并入返回的 content，让模型在"看图核实界面"的同一轮
-     * 就拿到现成 OCR 坐标，不必自己数像素、也不必额外再发一次 local_locate 调用。
-     *
-     * 约束：
-     * - 只在 local_locate 启用时生效；禁用/抛弃模块时原样返回，自动恢复上游行为。
-     * - 失败（解码/识别/换算异常）一律静默返回原 content，绝不影响 observe_screen 主链路。
-     * - 不改动截图本身，也不改动节点树；仅追加一个文本字段，截图照常给模型核实界面。
+     * [Eta-Fork][LocalVision] 观察阶段硬约束结果。
+     * @param ocrHit 本地 OCR 是否命中文字坐标；true 时调用方应压掉截图，只用 OCR 坐标点击。
+     */
+    data class OcrAnnotated(
+        val content: String,
+        val ocrHit: Boolean,
+    )
+
+    /**
+     * [Eta-Fork][LocalVision] 观察阶段硬约束：节点空且已附图时强制先用本地 OCR。
+     * - OCR 命中 → 把 screen 文字坐标作为 local_ocr_hint 并入 content，并置 ocrHit=true，
+     *   调用方据此压掉截图：模型只能用 OCR 坐标点击，核对改走 after 的状态变化 + UI 树文字。
+     * - OCR 无结果 / 识别失败 / 门控关闭 → ocrHit=false、content 原样，调用方照常把截图给模型，
+     *   自动降级到「大模型看图识别坐标」（纯图标 / 地图 / 二维码等无文字界面走这条）。
+     * - 抛弃模块时删调用点即可；任何失败一律静默降级，绝不影响 observe_screen 主链路。
      */
     fun annotateContentWithOcr(
         context: Context,
         content: String,
         imageReference: String?,
         coordinateSpace: RootShellDeviceController.CoordinateSpace?,
-    ): String {
-        if (!Prefs.isToolEnabled(TOOL_LOCAL_LOCATE)) return content
-        if (imageReference.isNullOrBlank()) return content
+    ): OcrAnnotated {
+        val passthrough = OcrAnnotated(content, false)
+        if (!Prefs.isToolEnabled(TOOL_LOCAL_LOCATE)) return passthrough
+        if (imageReference.isNullOrBlank()) return passthrough
         val boxes = runCatching {
             runBlocking { LocalOcr.recognize(context, imageReference) }
-                .getOrElse { return content }
-        }.getOrElse { return content }
-        if (boxes.isEmpty()) return content
+                .getOrElse { return passthrough }
+        }.getOrElse { return passthrough }
 
         val space = coordinateSpace
         fun toScreen(box: LocalOcr.TextBox): LocalOcr.TextBox {
@@ -72,19 +79,20 @@ internal object LocalVisionTools {
             .map(::toScreen)
             .take(MAX_HINT_BOXES)
             .forEach { box -> array.put(boxToJson(box)) }
-        if (array.length() == 0) return content
+        if (array.length() == 0) return passthrough
 
-        return runCatching {
+        val enriched = runCatching {
             JSONObject(content)
                 .put(
                     "local_ocr_hint",
                     JSONObject()
                         .put("coordinate_space", "screen")
-                        .put("note", "本次截图已在设备端本地 OCR 出以下文字坐标（screen 真实像素），点击请优先使用；截图仅用于核实界面，不必自己数像素。纯图标/地图等无文字目标请忽略本字段、直接按截图定位。")
+                        .put("note", "节点为空，已在设备端本地 OCR 出以下屏幕文字坐标，请直接用其中的 screen 坐标点击，无需自己数像素；本轮截图已省略，动作结果请依据 after 的状态变化与 UI 树文字核对。若目标是纯图标/地图/二维码等无文字内容，请重新观察并请求截图，届时会自动降级为截图由你自行识别坐标。")
                         .put("boxes", array),
                 )
                 .toString()
-        }.getOrElse { content }
+        }.getOrElse { return passthrough }
+        return OcrAnnotated(enriched, true)
     }
 
     fun appendTo(tools: JSONArray) {

@@ -84,9 +84,9 @@ internal object AgentToolCatalog {
      */
     private fun applyLocalOcrObserveGuidance(tools: JSONArray) {
         val descMarker = "节点为空、目标无法唯一识别、界面以 Canvas/地图/图片/二维码等视觉内容为主，或任务依赖颜色、图像、空间布局时，显式设置 include_screenshot=true"
-        val descReplacement = "节点为空或目标无法唯一定位、界面文字可见但 UI 树缺失时，传 include_screenshot=true 看图核实界面；此时返回会附带 local_ocr_hint（设备端 OCR 的屏幕文字坐标），直接用其中的 screen 坐标点击即可，无需再单独调用 local_locate 或自己数像素；仅当返回没有 local_ocr_hint 或为空（纯图标、地图、颜色、二维码等无文字内容）时，才自己从截图识别坐标"
+        val descReplacement = "节点为空或目标无法唯一定位、界面文字可见但 UI 树缺失时，传 include_screenshot=true；系统会先做设备端本地 OCR，命中时返回 local_ocr_hint（屏幕文字坐标）并省略截图，直接用其中的 screen 坐标点击即可，动作结果依据 after 的状态变化与 UI 树文字核对，无需自己数像素；仅当返回没有 local_ocr_hint 或为空（纯图标、地图、颜色、二维码等无文字内容）时，才会附上截图供你自行识别坐标"
         val paramMarker = "是否附加当前屏幕原图给模型，默认 false；仅在 UI 节点不足以完成任务时显式开启"
-        val paramReplacement = "是否附加当前屏幕原图给模型，默认 false；节点不足需要看图核实时开启，开启后若无 UI 节点会一并附带本地 OCR 文字坐标（local_ocr_hint），直接用即可"
+        val paramReplacement = "是否附加当前屏幕原图给模型，默认 false；节点不足需要定位时开启。开启后若界面有文字，会改为返回本地 OCR 坐标（local_ocr_hint）并省略本轮截图；仅当无可用文字时才附上截图供模型自行识别坐标"
         for (index in 0 until tools.length()) {
             val fn = tools.getJSONObject(index).optJSONObject("function") ?: continue
             if (fn.optString("name") != "observe_screen") continue
