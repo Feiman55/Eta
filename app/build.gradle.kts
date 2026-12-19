@@ -73,11 +73,13 @@ android {
             isPseudoLocalesEnabled = true
         }
         release {
-            versionNameSuffix = buildMetadataSuffix
+            // [Eta-Fork][LocalVision][TestOnly] 临时关闭 R8 混淆/裁剪，用于定位 local_ocr 的 NPE。
+            // 关闭后堆栈为真实类名方法名；签出测试结论后须恢复 isMinifyEnabled/isShrinkResources 为 true。
+            versionNameSuffix = buildMetadataSuffix + "-nominify"
             applicationIdSuffix = ".feiman"
             signingConfig = signingConfigs.findByName("release")
-            isMinifyEnabled = true
-            isShrinkResources = true
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
