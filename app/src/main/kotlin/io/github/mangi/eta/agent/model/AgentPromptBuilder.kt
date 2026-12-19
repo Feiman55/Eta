@@ -214,6 +214,8 @@ internal object AgentPromptBuilder {
         hasWebOrBrowserTools: Boolean,
         visibleToolNames: Set<String>?,
     ): String = buildString {
+        // [Eta-Fork][LocalVision] 本轮是否可见本地 OCR 定位工具；抛弃该模块时此值恒为 false，提示词自动回退原文
+        val hasLocalVisionTools = visibleToolNames == null || "local_locate" in visibleToolNames
         if (roleplayContext != null) {
             appendLine("<roleplay_boundary>")
             appendLine("- 按后续人物设定交流，执行现实任务时也保持角色的身份和语气，并通过当前可用工具操作。")
@@ -295,7 +297,12 @@ internal object AgentPromptBuilder {
         if (hasGuiTools) {
             appendLine()
             appendLine("<gui>")
-            appendLine("- 默认调用 observe_screen 仅获取 UI 树；节点为空、目标无法唯一识别或依赖图像、地图、二维码等视觉内容时，再传 include_screenshot=true（保持 include_ui_tree=true 同步刷新，禁止把新截图与旧节点混用）。")
+            // [Eta-Fork][LocalVision] 坐标来源优先级：无障碍节点 → 本地 OCR → 截图给大模型兜底
+            if (hasLocalVisionTools) {
+                appendLine("- 默认调用 observe_screen 仅获取 UI 树，节点足够时直接用 tap_element/tap_area。节点为空、目标无法唯一定位，或界面文字可见但 UI 树缺失时，先调用 local_locate 做本地 OCR 定位（屏幕文字坐标，不上传截图、零图像 token），命中后直接用其 screen 坐标点击；仅当 local_locate 返回 NOT_FOUND/OCR_FAILED，或界面无可用文字（纯图标、地图、颜色、二维码等视觉内容）时，才传 include_screenshot=true 让模型从截图识别坐标（保持 include_ui_tree=true 同步刷新，禁止把新截图与旧节点混用）。")
+            } else {
+                appendLine("- 默认调用 observe_screen 仅获取 UI 树；节点为空、目标无法唯一识别或依赖图像、地图、二维码等视觉内容时，再传 include_screenshot=true（保持 include_ui_tree=true 同步刷新，禁止把新截图与旧节点混用）。")
+            }
             appendLine("- 点击优先用 tap_element 或 tap_area，输入文本直接用 type_text（中文与长文本直接传入，不经剪贴板）；用户明确要求发送消息时直接完成发送，不追加二次确认。")
             appendLine("- 成功动作返回的 after 已附带新界面与 observation_id；先读 after，screen_changed=false 时更换目标或方式，after 信息足够时直接续用其 observation_id，不要例行调用 observe_screen 或 wait。")
             appendLine("- 跨应用任务默认在后台虚拟屏静默执行，仅在用户明确要求当面打开时设 display=main；后台到达付款、验证或安全页面时调用 present_to_user 交还用户。阶段完成后调用 release_gui；释放、用户接管或状态失配后先重新观察；无障碍不可用报错时动作未执行，不要改用坐标或 Shell 重放。")
