@@ -64,22 +64,39 @@ internal object LocalOcr {
                 val image = InputImage.fromBitmap(bitmap, 0)
                 val result = suspendCancellableCoroutine { cont ->
                     recognizer.process(image)
-                        .addOnSuccessListener { text -> if (cont.isActive) cont.resume(text) }
-                        .addOnFailureListener { error -> if (cont.isActive) cont.resumeWithException(error) }
+                        .addOnSuccessListener { text ->
+                            if (!cont.isActive) return@addOnSuccessListener
+                            if (text == null) {
+                                cont.resumeWithException(
+                                    IllegalStateException("ML Kit 识别结果为空"),
+                                )
+                            } else {
+                                cont.resume(text)
+                            }
+                        }
+                        .addOnFailureListener { error ->
+                            if (cont.isActive) {
+                                cont.resumeWithException(error)
+                            }
+                        }
                 }
-                result.textBlocks.flatMap { block ->
-                    block.lines.flatMap { line ->
-                        line.elements.mapNotNull { element ->
+                // ML Kit 的 getter 是 Java 平台类型（String!/List!/Float!），运行时可能返回 null。
+                // 每一层都做 null-safe，避免任意一层为空时在 Kotlin 侧触发 NullPointerException。
+                result.textBlocks.orEmpty().flatMap { block ->
+                    block.lines.orEmpty().flatMap { line ->
+                        line.elements.orEmpty().mapNotNull { element ->
                             val box = element.boundingBox ?: return@mapNotNull null
-                            val text = element.text.trim()
+                            val rawText = element.text ?: return@mapNotNull null
+                            val text = rawText.trim()
                             if (text.isEmpty()) return@mapNotNull null
+                            val confidence = runCatching { element.confidence }.getOrNull() ?: 0f
                             TextBox(
                                 text = text,
                                 left = box.left,
                                 top = box.top,
                                 right = box.right,
                                 bottom = box.bottom,
-                                confidence = element.confidence ?: 0f,
+                                confidence = confidence,
                             )
                         }
                     }
@@ -88,8 +105,12 @@ internal object LocalOcr {
                 bitmap.recycle()
             }
         }.onFailure { throwable ->
-            AndroidAgentLogger.warn(
-                "LocalVision action=ocr outcome=failed type=${throwable.javaClass.simpleName}",
+            // 打印完整堆栈，便于定位是 ML Kit 内部还是本模块哪一行为空导致 NPE。
+            val topFrame = throwable.stackTrace.firstOrNull()?.toString() ?: "no-stack"
+            AndroidAgentLogger.error(
+                "LocalVision action=ocr outcome=failed type=${throwable.javaClass.simpleName} " +
+                    "msg=${throwable.message} top=$topFrame",
+                throwable,
             )
         }
     }

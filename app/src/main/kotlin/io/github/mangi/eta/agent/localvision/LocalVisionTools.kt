@@ -108,7 +108,11 @@ internal object LocalVisionTools {
 
         val boxes = runBlocking { LocalOcr.recognize(context, reference) }
             .getOrElse { throwable ->
-                return error("OCR_FAILED", throwable.message ?: throwable.javaClass.simpleName)
+                val topFrame = throwable.stackTrace.firstOrNull()?.toString() ?: "no-stack"
+                return error(
+                    "OCR_FAILED",
+                    "${throwable.javaClass.simpleName}: ${throwable.message} @ $topFrame",
+                )
             }
 
         val space = observation.coordinateSpace
