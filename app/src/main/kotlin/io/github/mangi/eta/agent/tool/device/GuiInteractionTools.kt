@@ -64,7 +64,9 @@ internal class GuiInteractionTools(
                 includeUiTree = options.includeUiTree,
                 maxNodes = options.maxNodes,
                 displayId = displayId,
-                allowAutoScreenshotFallback = true,
+                // [Eta-Fork][LocalVision] 节点空时不再自动附截图，改走「节点 → local_locate → 模型显式请求截图」；抛弃模块时恢复 true
+                allowAutoScreenshotFallback =
+                    io.github.mangi.eta.agent.localvision.LocalVisionTools.autoScreenshotFallbackAllowed(),
             )
         publishObservation(
             PublishedObservation(
