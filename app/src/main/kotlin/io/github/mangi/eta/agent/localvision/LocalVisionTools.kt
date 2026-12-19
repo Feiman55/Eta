@@ -3,7 +3,6 @@ package io.github.mangi.eta.agent.localvision
 import android.content.Context
 import io.github.mangi.eta.agent.device.RootShellDeviceController
 import io.github.mangi.eta.agent.model.catalog.AgentToolSchema
-import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AndroidAgentLogger
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -26,14 +25,6 @@ internal object LocalVisionTools {
 
     private const val DEFAULT_MAX_NODES = 1
     private const val CONFIDENCE_THRESHOLD = 0.5f
-
-    /**
-     * [Eta-Fork][LocalVision] 观察阶段是否允许「节点为空自动附截图」兜底。
-     * 本模块启用时返回 false，让坐标来源严格按「节点 → 本地 OCR → 模型显式请求截图」；
-     * 用户在工具开关里禁用 local_locate 时返回 true，自动恢复上游原行为。
-     * 抛弃本模块时把 GuiInteractionTools 里唯一调用点改回 true 即可。
-     */
-    fun autoScreenshotFallbackAllowed(): Boolean = !Prefs.isToolEnabled(TOOL_LOCAL_LOCATE)
 
     fun appendTo(tools: JSONArray) {
         tools.put(
