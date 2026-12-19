@@ -80,8 +80,21 @@ internal class GuiInteractionTools(
                 "image=${observation.image?.bytes ?: 0} elapsed_ms=${SystemClock.elapsedRealtime() - startedAt} " +
                 "coordinate=${observation.coordinateSpace?.summary()}"
         }
+        // [Eta-Fork][LocalVision] 节点空且已附图时，复用本次截图跑本地 OCR，把文字坐标作为文本字段并入返回；
+        // 截图本身照常给模型核实界面。抛弃模块时删本段即可（annotateContentWithOcr 静默失败、不改主链路）。
+        val nodeCount = observation.elementObservation?.nodes?.size ?: 0
+        val content = if (nodeCount == 0 && observation.image != null) {
+            io.github.mangi.eta.agent.localvision.LocalVisionTools.annotateContentWithOcr(
+                context = context,
+                content = observation.content,
+                imageReference = observation.image?.reference,
+                coordinateSpace = observation.coordinateSpace,
+            )
+        } else {
+            observation.content
+        }
         return AgentModelClient.ToolResult(
-            content = observation.content,
+            content = content,
             images = listOfNotNull(observation.image),
         )
     }

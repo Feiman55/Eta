@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.localvision
 import android.content.Context
 import io.github.mangi.eta.agent.device.RootShellDeviceController
 import io.github.mangi.eta.agent.model.catalog.AgentToolSchema
+import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AndroidAgentLogger
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -25,6 +26,66 @@ internal object LocalVisionTools {
 
     private const val DEFAULT_MAX_NODES = 1
     private const val CONFIDENCE_THRESHOLD = 0.5f
+    private const val MAX_HINT_BOXES = 60
+
+    /**
+     * [Eta-Fork][LocalVision] 观察阶段预注入：复用本次 observe_screen 已经截好的图跑本地 OCR，
+     * 把文字坐标作为 local_ocr_hint 文本字段并入返回的 content，让模型在"看图核实界面"的同一轮
+     * 就拿到现成 OCR 坐标，不必自己数像素、也不必额外再发一次 local_locate 调用。
+     *
+     * 约束：
+     * - 只在 local_locate 启用时生效；禁用/抛弃模块时原样返回，自动恢复上游行为。
+     * - 失败（解码/识别/换算异常）一律静默返回原 content，绝不影响 observe_screen 主链路。
+     * - 不改动截图本身，也不改动节点树；仅追加一个文本字段，截图照常给模型核实界面。
+     */
+    fun annotateContentWithOcr(
+        context: Context,
+        content: String,
+        imageReference: String?,
+        coordinateSpace: RootShellDeviceController.CoordinateSpace?,
+    ): String {
+        if (!Prefs.isToolEnabled(TOOL_LOCAL_LOCATE)) return content
+        if (imageReference.isNullOrBlank()) return content
+        val boxes = runCatching {
+            runBlocking { LocalOcr.recognize(context, imageReference) }
+                .getOrElse { return content }
+        }.getOrElse { return content }
+        if (boxes.isEmpty()) return content
+
+        val space = coordinateSpace
+        fun toScreen(box: LocalOcr.TextBox): LocalOcr.TextBox {
+            if (space == null) return box
+            val p1 = space.fromScreenshot(
+                box.left.coerceIn(0, space.screenshotWidth - 1),
+                box.top.coerceIn(0, space.screenshotHeight - 1),
+            )
+            val p2 = space.fromScreenshot(
+                (box.right - 1).coerceIn(0, space.screenshotWidth - 1),
+                (box.bottom - 1).coerceIn(0, space.screenshotHeight - 1),
+            )
+            return box.copy(left = p1.x, top = p1.y, right = p2.x + 1, bottom = p2.y + 1)
+        }
+
+        val array = JSONArray()
+        boxes
+            .filter { it.confidence >= CONFIDENCE_THRESHOLD }
+            .map(::toScreen)
+            .take(MAX_HINT_BOXES)
+            .forEach { box -> array.put(boxToJson(box)) }
+        if (array.length() == 0) return content
+
+        return runCatching {
+            JSONObject(content)
+                .put(
+                    "local_ocr_hint",
+                    JSONObject()
+                        .put("coordinate_space", "screen")
+                        .put("note", "本次截图已在设备端本地 OCR 出以下文字坐标（screen 真实像素），点击请优先使用；截图仅用于核实界面，不必自己数像素。纯图标/地图等无文字目标请忽略本字段、直接按截图定位。")
+                        .put("boxes", array),
+                )
+                .toString()
+        }.getOrElse { content }
+    }
 
     fun appendTo(tools: JSONArray) {
         tools.put(
