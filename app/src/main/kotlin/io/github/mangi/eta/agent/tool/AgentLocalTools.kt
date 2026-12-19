@@ -288,6 +288,16 @@ internal class AgentLocalTools(
                     else textResult(webTools.execute(effectiveName, args))
                 }
                 "observe_screen" -> guiTools.observeScreen(args, guiGeneration)
+                // [Eta-Fork][LocalVision] 本地 OCR 定位：无 token、不上传，复用 Eta 截图封装自动适配无障碍/root/Shizuku
+                "local_ocr", "local_locate" -> textResult(
+                    io.github.mangi.eta.agent.localvision.LocalVisionTools.execute(
+                        context = context,
+                        toolName = effectiveName,
+                        args = args,
+                        deviceController = deviceController,
+                        displayId = activeDisplayId,
+                    ),
+                )
                 "release_gui" -> {
                     guiTools.clearObservation()
                     guiControl?.release()

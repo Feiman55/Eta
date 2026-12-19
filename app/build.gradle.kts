@@ -192,6 +192,9 @@ dependencies {
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
 
+    // [Eta-Fork][LocalVision] 本地中文 OCR：bundled 模型随 AAR 打包，无联网、无权限、无 Play 服务依赖
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+
     // DataStore：Provider / Model 结构化 JSON 与当前选中 ID 等键值
     implementation(libs.datastore.preferences)
 
