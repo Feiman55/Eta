@@ -41,6 +41,7 @@ internal object ReplyMessageTools {
                     "当你能确定「发给谁、发什么」时调用：contact 传联系人显示名，text 传要发送的原文。" +
                     "工具在设备端用本地 OCR 自行定位会话、核对对象、切换文字输入模式并粘贴文字，不上传截图、不消耗图像 token，" +
                     "但【不会发送】。返回 status=need_confirm 时附上实际会话对象与实际粘贴内容，你必须先核对它们与你传入的 contact/text 是否一致；" +
+                    "核对只看核心文字是否一致：OCR 附带的括号、标点、空格属于噪声，不要因多了这类符号就判为不一致；但少字、多字、错字必须判为不一致。" +
                     "一致才调用 confirm_send 发送，不一致请用常规 GUI 步骤纠正，不要发送。",
                 parameters = JSONObject()
                     .put("type", "object")
@@ -193,7 +194,9 @@ internal object ReplyMessageTools {
             .put("contact_seen", header.text)
             .put("text_expected", text)
             .put("text_seen", textSeen)
-            .put("message", "消息已粘贴但【未发送】。请核对 contact_seen 是否与 contact_expected 一致、text_seen 是否与 text_expected 一致；都正确才调用 confirm_send，否则用常规 GUI 步骤纠正，不要发送。")
+            .put("message", "消息已粘贴但【未发送】。请核对 contact_seen 与 contact_expected、text_seen 与 text_expected 是否一致；" +
+                "只看核心文字，括号、标点、空格等 OCR 附带符号不算差异，不要因多了这些符号就判不一致；但少字、多字、错字必须判不一致。" +
+                "都一致才调用 confirm_send，否则用常规 GUI 步骤纠正，不要发送。")
             .put("ocr_lines", linesJson(afterBottom, afterObs?.coordinateSpace))
             .toString()
     }
