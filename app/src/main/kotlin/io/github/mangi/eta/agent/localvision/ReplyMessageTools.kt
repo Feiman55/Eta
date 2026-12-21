@@ -1,0 +1,331 @@
+package io.github.mangi.eta.agent.localvision
+
+import android.content.Context
+import android.view.Display
+import io.github.mangi.eta.agent.device.RootShellDeviceController
+import io.github.mangi.eta.agent.model.catalog.AgentToolSchema
+import io.github.mangi.eta.core.AndroidAgentLogger
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * [Eta-Fork][LocalVision] 虚拟屏「回消息」确定性工具（准备 / 确认两段式）。
+ *
+ * 设计边界（与 LocalVisionTools 同源，删除本文件并撤销 Catalog / LocalTools /
+ * Requirements 中带 [LocalVision] 的接入点即可整体抛弃）：
+ * - reply_message 只做「准备」：定位会话、核对对象、切输入模式、粘贴文字，然后停下把实际结果
+ *   交回模型核对，绝不发送。confirm_send 才执行不可逆的发送动作。
+ * - 发送前必须由模型核对 contact_seen / text_seen 与自己传入的参数是否一致；这是硬闸，工具不越过。
+ * - 只在虚拟屏（displayId != DEFAULT_DISPLAY）生效；非虚拟屏返回 need_decision 并明确引导先用
+ *   launch_app(display=auto) 启动到后台虚拟屏，不替模型做应用启动决策。
+ * - 全程本地 OCR，不上传截图、不消耗图像 token；OCR 结果只在工具内部用，核对信息以文本交回。
+ * - 三态返回：success / need_decision / failed。拿不准一律交回模型，失败绝不自动重发。
+ */
+internal object ReplyMessageTools {
+    const val TOOL_REPLY_MESSAGE = "reply_message"
+    const val TOOL_CONFIRM_SEND = "confirm_send"
+
+    private const val TAG = "ReplyMessage"
+    private const val MAX_CLIPBOARD_CHARS = 4000
+    private const val MAX_OCR_BOXES = 60
+    private const val SETTLE_MS = 450
+    private const val BOTTOM_Y_RATIO = 0.80f
+
+    fun appendTo(tools: JSONArray) {
+        tools.put(
+            AgentToolSchema.function(
+                name = TOOL_REPLY_MESSAGE,
+                description =
+                    "准备一条文字消息（仅后台虚拟屏场景；若目标应用尚未在虚拟屏，请先用 launch_app 的 display=auto 启动到后台虚拟屏再调用）。" +
+                    "当你能确定「发给谁、发什么」时调用：contact 传联系人显示名，text 传要发送的原文。" +
+                    "工具在设备端用本地 OCR 自行定位会话、核对对象、切换文字输入模式并粘贴文字，不上传截图、不消耗图像 token，" +
+                    "但【不会发送】。返回 status=need_confirm 时附上实际会话对象与实际粘贴内容，你必须先核对它们与你传入的 contact/text 是否一致；" +
+                    "一致才调用 confirm_send 发送，不一致请用常规 GUI 步骤纠正，不要发送。",
+                parameters = JSONObject()
+                    .put("type", "object")
+                    .put(
+                        "properties",
+                        JSONObject()
+                            .put(
+                                "contact",
+                                JSONObject()
+                                    .put("type", "string")
+                                    .put("description", "目标联系人的显示名称，必填。"),
+                            )
+                            .put(
+                                "text",
+                                JSONObject()
+                                    .put("type", "string")
+                                    .put("description", "要发送的消息原文，必填。"),
+                            ),
+                    )
+                    .put("required", JSONArray().put("contact").put("text")),
+            ),
+        )
+        tools.put(
+            AgentToolSchema.function(
+                name = TOOL_CONFIRM_SEND,
+                description =
+                    "确认并发送上一步 reply_message 已粘贴好的消息（仅后台虚拟屏，且必须已调用 reply_message 并核对无误）。" +
+                    "text 传回你核对过的原文，工具会据此定位发送按钮并在发送后核对结果。" +
+                    "这是不可逆动作：只有你确认对象与内容都正确后才调用；返回 status=success 表示已发送，" +
+                    "need_decision 表示无法确认发送结果（请查看界面，工具不会自动重发），failed 表示失败。",
+                parameters = JSONObject()
+                    .put("type", "object")
+                    .put(
+                        "properties",
+                        JSONObject()
+                            .put(
+                                "text",
+                                JSONObject()
+                                    .put("type", "string")
+                                    .put("description", "已核对过的消息原文，必填，用于发送后核对。"),
+                            ),
+                    )
+                    .put("required", JSONArray().put("text")),
+            ),
+        )
+    }
+
+    fun execute(
+        context: Context,
+        toolName: String,
+        args: JSONObject,
+        deviceController: RootShellDeviceController,
+        displayId: Int,
+    ): String {
+        val text = args.optString("text", "")
+        if (text.isEmpty()) return result(toolName, "failed", code = "INVALID_ARGUMENT", message = "text 不能为空")
+        if (text.length > MAX_CLIPBOARD_CHARS) {
+            return result(toolName, "failed", code = "TEXT_TOO_LONG", message = "text 超过 $MAX_CLIPBOARD_CHARS 字符上限")
+        }
+        if (displayId == Display.DEFAULT_DISPLAY) {
+            return result(
+                toolName,
+                "need_decision",
+                message = "当前不在后台虚拟屏。请先用 launch_app 的 display=auto 把目标应用启动到后台虚拟屏，" +
+                    "待 observe_screen 返回 canvas=virtual 后再调用本工具；本工具不会替你决定启动哪个应用。",
+            )
+        }
+        return try {
+            if (toolName == TOOL_CONFIRM_SEND) confirmSend(context, deviceController, displayId, text)
+            else prepare(context, deviceController, displayId, args.optString("contact", "").trim(), text)
+        } catch (t: Throwable) {
+            val top = t.stackTrace.firstOrNull()?.toString() ?: "no-stack"
+            AndroidAgentLogger.error("$TAG tool=$toolName outcome=exception type=${t.javaClass.simpleName} msg=${t.message} top=$top", t)
+            result(toolName, "failed", code = "EXCEPTION", message = "${t.javaClass.simpleName}: ${t.message}")
+        }
+    }
+
+    /** 第一阶段：进会话、切模式、粘贴文字，停下交回模型核对，绝不发送。 */
+    private fun prepare(
+        context: Context,
+        device: RootShellDeviceController,
+        displayId: Int,
+        contact: String,
+        text: String,
+    ): String {
+        if (contact.isEmpty()) return result(TOOL_REPLY_MESSAGE, "failed", code = "INVALID_ARGUMENT", message = "contact 不能为空")
+
+        val listObs = observe(device, displayId)
+            ?: return result(TOOL_REPLY_MESSAGE, "failed", code = "SCREENSHOT_UNAVAILABLE", message = "无法获取当前界面截图")
+        val listBoxes = ocr(context, listObs).orEmpty()
+        val target = bestMatch(listBoxes, contact)
+            ?: return needDecision(
+                TOOL_REPLY_MESSAGE,
+                "没找到联系人「$contact」；请确认名称，或改用常规 GUI 步骤。本工具未做任何改动。",
+                listBoxes, listObs.coordinateSpace,
+            )
+        val p1 = toPoint(target.centerX, target.centerY, listObs.coordinateSpace)
+        device.tap(p1.x, p1.y, displayId)
+        wait(device)
+
+        val chatObs = observe(device, displayId)
+            ?: return result(TOOL_REPLY_MESSAGE, "failed", code = "SCREENSHOT_UNAVAILABLE", message = "无法获取会话页截图")
+        val chatBoxes = ocr(context, chatObs).orEmpty()
+        val topBoxes = chatBoxes.filter { box ->
+            val h = chatObs.coordinateSpace?.screenshotHeight ?: Int.MAX_VALUE
+            box.top in 0 until (h * 0.18f).toInt().coerceAtLeast(1)
+        }
+        val header = bestMatch(topBoxes, contact) ?: bestMatch(chatBoxes, contact)
+            ?: return needDecision(
+                TOOL_REPLY_MESSAGE,
+                "已进入会话，但顶部未核到「$contact」，可能会话不对或形近字误识；请确认后再决定是否发送。",
+                chatBoxes, chatObs.coordinateSpace,
+            )
+
+        val bottom = bottomBoxes(chatBoxes, chatObs.coordinateSpace)
+        if (containsAny(bottom, listOf("说话", "按住说话")) && !containsAny(bottom, listOf("转文字"))) {
+            return needDecision(
+                TOOL_REPLY_MESSAGE,
+                "当前是语音输入模式（底部为「按住 说话」），键盘切换图标无文字、无法可靠定位；请点底部最左侧键盘图标切到文字输入后重试。本工具未发送。",
+                bottom, chatObs.coordinateSpace,
+            )
+        }
+        val anchor = bottom.firstOrNull { containsAny(listOf(it), listOf("转文字")) }
+            ?: bottom.firstOrNull { containsAny(listOf(it), listOf("发送", "输入")) }
+            ?: return needDecision(TOOL_REPLY_MESSAGE, "无法定位文字输入框，请改用常规步骤。", bottom, chatObs.coordinateSpace)
+
+        val clip = runCatching { JSONObject(device.clipboardSet(context, text)) }.getOrNull()
+        if (clip == null || !clip.optBoolean("ok")) {
+            return result(TOOL_REPLY_MESSAGE, "failed", code = "CLIPBOARD_FAILED", message = "写剪贴板失败：${clip?.optString("message") ?: "unknown"}")
+        }
+        val anchorPoint = toPoint(anchor.centerX, anchor.centerY, chatObs.coordinateSpace)
+        device.tap(anchorPoint.x, anchorPoint.y, displayId)
+        wait(device)
+        val paste = runCatching { JSONObject(device.pressKey("PASTE", displayId)) }.getOrNull()
+        if (paste == null || !paste.optBoolean("ok")) {
+            return needDecision(TOOL_REPLY_MESSAGE, "粘贴未成功（特权 shell 或输入焦点问题），未发送；请改用常规步骤。", bottom, chatObs.coordinateSpace)
+        }
+
+        // 粘贴后读一次，把「实际会话对象 + 实际粘贴内容」交回模型核对。
+        val afterObs = observe(device, displayId)
+        val afterBoxes = if (afterObs != null) ocr(context, afterObs).orEmpty() else emptyList()
+        val afterBottom = if (afterObs != null) bottomBoxes(afterBoxes, afterObs.coordinateSpace) else emptyList()
+        val textSeen = afterBottom.firstOrNull { fuzzyContains(it.text, text) }?.text.orEmpty()
+
+        return JSONObject()
+            .put("tool", TOOL_REPLY_MESSAGE)
+            .put("status", "need_confirm")
+            .put("ok", true)
+            .put("contact_expected", contact)
+            .put("contact_seen", header.text)
+            .put("text_expected", text)
+            .put("text_seen", textSeen)
+            .put("message", "消息已粘贴但【未发送】。请核对 contact_seen 是否与 contact_expected 一致、text_seen 是否与 text_expected 一致；都正确才调用 confirm_send，否则用常规 GUI 步骤纠正，不要发送。")
+            .put("ocr_lines", linesJson(afterBottom, afterObs?.coordinateSpace))
+            .toString()
+    }
+
+    /** 第二阶段：模型核对无误后，真正发送并核结果。 */
+    private fun confirmSend(
+        context: Context,
+        device: RootShellDeviceController,
+        displayId: Int,
+        text: String,
+    ): String {
+        val obs = observe(device, displayId)
+            ?: return result(TOOL_CONFIRM_SEND, "failed", code = "SCREENSHOT_UNAVAILABLE", message = "无法获取截图，未发送")
+        val boxes = ocr(context, obs).orEmpty()
+        val bottom = bottomBoxes(boxes, obs.coordinateSpace)
+        val sendBox = bottom.firstOrNull { containsAny(listOf(it), listOf("发送")) }
+            ?: return needDecision(TOOL_CONFIRM_SEND, "未定位到「发送」按钮，未发送；请按常规步骤点击发送。", bottom, obs.coordinateSpace)
+        val sendPoint = toPoint(sendBox.centerX, sendBox.centerY, obs.coordinateSpace)
+        device.tap(sendPoint.x, sendPoint.y, displayId)
+        wait(device)
+
+        val doneObs = observe(device, displayId)
+            ?: return needDecision(TOOL_CONFIRM_SEND, "已点击发送，但无法截图确认结果；请查看界面，本工具不会自动重发。", emptyList(), null)
+        val doneBoxes = ocr(context, doneObs).orEmpty()
+        val doneBottom = bottomBoxes(doneBoxes, doneObs.coordinateSpace)
+        val stillThere = doneBottom.any { fuzzyContains(it.text, text) }
+        if (stillThere) {
+            return needDecision(TOOL_CONFIRM_SEND, "已点发送，但输入框仍可见目标内容，无法确认是否成功；请查看界面，本工具不会自动重发。", doneBottom, doneObs.coordinateSpace)
+        }
+        return JSONObject()
+            .put("tool", TOOL_CONFIRM_SEND)
+            .put("status", "success")
+            .put("ok", true)
+            .put("sent", text)
+            .put("message", "已点击发送，发送后输入框已清空。")
+            .toString()
+    }
+
+    // ---- helpers ----
+
+    private fun observe(device: RootShellDeviceController, displayId: Int): RootShellDeviceController.Observation? =
+        runCatching {
+            device.observe(includeScreenshot = true, includeUiTree = false, maxNodes = 1,
+                displayId = displayId, allowAutoScreenshotFallback = true)
+        }.getOrNull()?.takeIf { !it.image?.reference.isNullOrBlank() }
+
+    private fun ocr(context: Context, obs: RootShellDeviceController.Observation): List<LocalOcr.TextBox>? {
+        val ref = obs.image?.reference ?: return null
+        return runBlocking { LocalOcr.recognize(context, ref) }.getOrNull()
+    }
+
+    private fun toPoint(
+        x: Int,
+        y: Int,
+        space: RootShellDeviceController.CoordinateSpace?,
+    ): RootShellDeviceController.ScreenPoint {
+        if (space == null) return RootShellDeviceController.ScreenPoint(x, y)
+        return runCatching {
+            space.fromScreenshot(
+                x.coerceIn(0, space.screenshotWidth - 1),
+                y.coerceIn(0, space.screenshotHeight - 1),
+            )
+        }.getOrDefault(RootShellDeviceController.ScreenPoint(x, y))
+    }
+
+    private fun bestMatch(boxes: List<LocalOcr.TextBox>, target: String): LocalOcr.TextBox? {
+        if (target.isEmpty()) return null
+        return boxes.map { it to similarity(it.text, target) }
+            .filter { it.second >= 0.5f }.maxByOrNull { it.second }?.first
+    }
+
+    private fun similarity(candidate: String, target: String): Float {
+        val a = candidate.trim(); val b = target.trim()
+        if (a.isEmpty() || b.isEmpty()) return 0f
+        if (a.equals(b, ignoreCase = true)) return 1f
+        if (a.contains(b, ignoreCase = true) || b.contains(a, ignoreCase = true)) return 0.9f
+        return longestCommonSubstring(a, b).toFloat() / maxOf(a.length, b.length).toFloat()
+    }
+
+    private fun fuzzyContains(candidate: String, target: String): Boolean {
+        if (target.length <= 2) return candidate.contains(target, ignoreCase = true)
+        return longestCommonSubstring(candidate, target).toFloat() / target.length.toFloat() >= 0.8f
+    }
+
+    private fun longestCommonSubstring(a: String, b: String): Int {
+        if (a.isEmpty() || b.isEmpty()) return 0
+        var prev = IntArray(b.length + 1); var cur = IntArray(b.length + 1); var best = 0
+        for (i in 1..a.length) {
+            cur[0] = 0
+            for (j in 1..b.length) {
+                cur[j] = if (a[i - 1] == b[j - 1]) prev[j - 1] + 1 else 0
+                if (cur[j] > best) best = cur[j]
+            }
+            val tmp = prev; prev = cur; cur = tmp
+        }
+        return best
+    }
+
+    private fun containsAny(boxes: List<LocalOcr.TextBox>, keys: List<String>): Boolean =
+        boxes.any { box -> keys.any { k -> box.text.contains(k, ignoreCase = true) } }
+
+    private fun bottomBoxes(boxes: List<LocalOcr.TextBox>, space: RootShellDeviceController.CoordinateSpace?): List<LocalOcr.TextBox> {
+        val h = space?.screenshotHeight ?: Int.MAX_VALUE
+        return boxes.filter { it.centerY >= (h * BOTTOM_Y_RATIO).toInt() }
+    }
+
+    private fun linesJson(boxes: List<LocalOcr.TextBox>, space: RootShellDeviceController.CoordinateSpace?): JSONArray {
+        val lines = JSONArray()
+        boxes.take(MAX_OCR_BOXES).forEach { box ->
+            val p = toPoint(box.centerX, box.centerY, space)
+            lines.put("${box.text.replace('\n', ' ')}|${p.x},${p.y}")
+        }
+        return lines
+    }
+
+    private fun wait(device: RootShellDeviceController) { runCatching { device.waitMs(SETTLE_MS) } }
+
+    private fun needDecision(tool: String, message: String, boxes: List<LocalOcr.TextBox>, space: RootShellDeviceController.CoordinateSpace?): String =
+        JSONObject()
+            .put("tool", tool)
+            .put("status", "need_decision")
+            .put("ok", true)
+            .put("message", message)
+            .put("ocr_lines", linesJson(boxes, space))
+            .put("note", "ocr_lines 每行「文字|x,y」，x 为 screen 像素，可用 tap(coordinate_space=screen) 点击。")
+            .toString()
+
+    private fun result(tool: String, status: String, code: String? = null, message: String? = null): String =
+        JSONObject()
+            .put("tool", tool)
+            .put("status", status)
+            .put("ok", status == "success" || status == "need_confirm" || status == "need_decision")
+            .apply { if (code != null) put("code", code); if (message != null) put("message", message) }
+            .toString()
+}

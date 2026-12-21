@@ -80,9 +80,24 @@ internal class GuiInteractionTools(
                 "image=${observation.image?.bytes ?: 0} elapsed_ms=${SystemClock.elapsedRealtime() - startedAt} " +
                 "coordinate=${observation.coordinateSpace?.summary()}"
         }
+        // [Eta-Fork][LocalVision] 节点空且已附图时强制先跑本地 OCR：命中则用 OCR 坐标并压掉截图
+        // （核对改走 after 的状态变化 + UI 树文字）；未命中/失败则截图原样给模型，自动降级到看图定位。
+        // 抛弃模块时把本段还原为直接返回 observation.content + listOfNotNull(observation.image) 即可。
+        val nodeCount = observation.elementObservation?.nodes?.size ?: 0
+        val annotated = if (nodeCount == 0 && observation.image != null) {
+            io.github.mangi.eta.agent.localvision.LocalVisionTools.annotateContentWithOcr(
+                context = context,
+                content = observation.content,
+                imageReference = observation.image?.reference,
+                coordinateSpace = observation.coordinateSpace,
+            )
+        } else {
+            io.github.mangi.eta.agent.localvision.LocalVisionTools.OcrAnnotated(observation.content, false)
+        }
         return AgentModelClient.ToolResult(
-            content = observation.content,
-            images = listOfNotNull(observation.image),
+            content = annotated.content,
+            // [Eta-Fork][LocalVision] OCR 命中才压掉截图，强制只用坐标；未命中保留截图供大模型兜底。
+            images = if (annotated.ocrHit) emptyList() else listOfNotNull(observation.image),
         )
     }
 

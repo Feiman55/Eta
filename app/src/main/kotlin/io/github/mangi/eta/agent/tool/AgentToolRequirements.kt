@@ -50,6 +50,10 @@ internal object AgentToolRequirements {
             "skills_list", "skills_read", "skills_read_resource", "skills_list_curated",
             "skills_inspect_github", "skills_install_from_github",
             "generate_image",
+            // [Eta-Fork][LocalVision] 本地 OCR 工具：纯设备端识别，不依赖 root/Shizuku/无障碍中的任何一项
+            "local_ocr", "local_locate",
+            // [Eta-Fork][LocalVision] 虚拟屏回消息工具（准备/确认两段式）：内部自带环境门控，非虚拟屏交回模型
+            "reply_message", "confirm_send",
         )
         register(
             RootRequirement.PARTIAL,
