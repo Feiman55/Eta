@@ -40,7 +40,9 @@ internal object ReplyMessageTools {
                 description =
                     "准备一条文字消息（仅后台虚拟屏场景；若目标应用尚未在虚拟屏，请先用 launch_app 的 display=auto 启动到后台虚拟屏，启动后直接调用本工具，无需先用 observe_screen 查看界面或无障碍节点）。" +
                     "当你能确定「发给谁、发什么」时调用：contact 传联系人显示名，text 传要发送的原文；工具会自行用本地 OCR 定位会话并核对对象。" +
-                    "工具在设备端用本地 OCR 自行定位会话、核对对象、切换文字输入模式并粘贴文字，不上传截图、不消耗图像 token，" +
+                    "工具在设备端用本地 OCR 自行定位会话、核对对象、切换文字输入模式并粘贴文字，不上传截图、不消耗图像 token；" +
+                    "若当前是语音输入界面，请先点底部小键盘图标（该图标无文字，本工具无法定位），点后界面会变成「按住 转文字」，此时直接调用本工具即可，" +
+                    "工具会自动点一次「按住 转文字」激活文字输入框再粘贴，你不要自己点它、也不要自己输入文字。" +
                     "但【不会发送】。返回 status=need_confirm 时附上实际会话对象与实际粘贴内容，你必须先核对它们与你传入的 contact/text 是否一致；" +
                     "核对只看核心文字是否一致：OCR 附带的括号、标点、空格属于噪声，不要因多了这类符号就判为不一致；但少字、多字、错字必须判为不一致。" +
                     "一致才调用 confirm_send 发送，不一致请用常规 GUI 步骤纠正，不要发送。",
@@ -178,24 +180,47 @@ internal object ReplyMessageTools {
             )
 
         val bottom = bottomBoxes(chatBoxes, chatObs.coordinateSpace)
-        if (containsAny(bottom, listOf("说话", "按住说话")) && !containsAny(bottom, listOf("转文字"))) {
+        // 底部输入区三态：
+        //  1) 语音态「按住 说话」——模型尚未点小键盘；
+        //  2) 转文字态「按住 转文字」——模型已点小键盘，但输入框尚未取得焦点，直接粘贴会粘不上；
+        //  3) 文字态「发送 / 输入框」。
+        // OCR 对「转文字」常识别成「转 文字」「转文字」或漏空格，用 isTurnText 放宽匹配，
+        // 避免在转文字态误判回语音态、把动作交回模型造成反复空转思考。
+        val turnText = bottom.firstOrNull { isTurnText(it.text) }
+        val holdToTalk = bottom.firstOrNull { containsAny(listOf(it), listOf("说话", "按住说话")) }
+
+        if (turnText == null && holdToTalk != null) {
+            // 语音态：小键盘图标无文字，工具无法可靠定位，交回模型点一次。
             return needDecision(
                 TOOL_REPLY_MESSAGE,
-                "当前是语音输入模式（底部为「按住 说话」），键盘切换图标无文字、工具无法可靠定位，故交回你处理；请点底部最左侧键盘图标切到文字输入模式，切换后重新调用 reply_message(contact, text)，本工具会自动写剪贴板并发 PASTE 键完成粘贴，不要自己输入文字、也不要自己点发送。本工具未发送。",
+                "当前是语音输入模式（底部为「按住 说话」），键盘切换图标无文字、工具无法可靠定位，故交回你处理；" +
+                    "请点底部小键盘图标，点后界面会变成「按住 转文字」，然后重新调用 reply_message(contact, text)。" +
+                    "切换后本工具会自动点一次「按住 转文字」激活文字输入框再粘贴，" +
+                    "你不要自己点「按住 转文字」、不要自己输入文字、也不要自己点发送。本工具未发送。",
                 bottom, chatObs.coordinateSpace,
             )
         }
-        val anchor = bottom.firstOrNull { containsAny(listOf(it), listOf("转文字")) }
-            ?: bottom.firstOrNull { containsAny(listOf(it), listOf("发送", "输入")) }
-            ?: return needDecision(TOOL_REPLY_MESSAGE, "无法定位文字输入框，请改用常规步骤。", bottom, chatObs.coordinateSpace)
 
         val clip = runCatching { JSONObject(device.clipboardSet(context, text)) }.getOrNull()
         if (clip == null || !clip.optBoolean("ok")) {
             return result(TOOL_REPLY_MESSAGE, "failed", code = "CLIPBOARD_FAILED", message = "写剪贴板失败：${clip?.optString("message") ?: "unknown"}")
         }
-        val anchorPoint = toPoint(anchor.centerX, anchor.centerY, chatObs.coordinateSpace)
-        device.tap(anchorPoint.x, anchorPoint.y, displayId)
-        wait(device)
+
+        if (turnText != null) {
+            // 【必经的确定性动作】转文字态下输入框没有焦点，直接 PASTE 会粘不上；
+            // 必须先点一次「按住 转文字」把它切成文字输入，再由工具发 PASTE。不交回模型、不依赖模型记得点。
+            val tp = toPoint(turnText.centerX, turnText.centerY, chatObs.coordinateSpace)
+            device.tap(tp.x, tp.y, displayId)
+            wait(device)
+        } else {
+            // 已是文字态：点输入框锚点取得焦点。
+            val inputAnchor = bottom.firstOrNull { containsAny(listOf(it), listOf("发送", "输入")) }
+                ?: return needDecision(TOOL_REPLY_MESSAGE, "无法定位文字输入框，请改用常规步骤。", bottom, chatObs.coordinateSpace)
+            val ip = toPoint(inputAnchor.centerX, inputAnchor.centerY, chatObs.coordinateSpace)
+            device.tap(ip.x, ip.y, displayId)
+            wait(device)
+        }
+
         val paste = runCatching { JSONObject(device.pressKey("PASTE", displayId)) }.getOrNull()
         if (paste == null || !paste.optBoolean("ok")) {
             return needDecision(TOOL_REPLY_MESSAGE, "粘贴未成功（特权 shell 或输入焦点问题），未发送；请改用常规步骤。", bottom, chatObs.coordinateSpace)
@@ -323,6 +348,12 @@ internal object ReplyMessageTools {
 
     private fun containsAny(boxes: List<LocalOcr.TextBox>, keys: List<String>): Boolean =
         boxes.any { box -> keys.any { k -> box.text.contains(k, ignoreCase = true) } }
+
+    /** OCR 对「按住 转文字」常识别成「转 文字」「转文字」「转 文 字」等，放宽为去空格后同时含「转」「文字」。 */
+    private fun isTurnText(text: String): Boolean {
+        val t = text.replace(Regex("\\s+"), "")
+        return t.contains("转文字") || (t.contains("转") && t.contains("文字"))
+    }
 
     private fun bottomBoxes(boxes: List<LocalOcr.TextBox>, space: RootShellDeviceController.CoordinateSpace?): List<LocalOcr.TextBox> {
         val h = space?.screenshotHeight ?: Int.MAX_VALUE
