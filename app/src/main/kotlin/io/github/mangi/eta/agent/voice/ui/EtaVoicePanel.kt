@@ -133,6 +133,9 @@ internal fun EtaVoicePanel(
     onStop: () -> Unit,
     onClose: () -> Unit,
     onOpenConversation: () -> Unit,
+    // [Eta-Fork] 语音场景不弹结果卡片，改在浮窗上提供等价的"打开画面"入口
+    canOpenVirtualApp: Boolean = false,
+    onOpenVirtualApp: () -> Unit = {},
 ) {
     val colors = rememberEtaVoicePanelColors()
     val keyboard = LocalSoftwareKeyboardController.current
@@ -331,6 +334,8 @@ internal fun EtaVoicePanel(
                 onStop = onStop,
                 onClose = onClose,
                 onOpenConversation = onOpenConversation,
+                canOpenVirtualApp = canOpenVirtualApp,
+                onOpenVirtualApp = onOpenVirtualApp,
             )
         }
     }
@@ -365,6 +370,8 @@ private fun BoxScope.AssistantPanel(
     onStop: () -> Unit,
     onClose: () -> Unit,
     onOpenConversation: () -> Unit,
+    canOpenVirtualApp: Boolean = false,
+    onOpenVirtualApp: () -> Unit = {},
 ) {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -690,24 +697,41 @@ private fun BoxScope.AssistantPanel(
                     .height(with(density) { visibleSheetHeightPx.toDp() }),
             ) {
                 var handleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-                DragHandle(
-                    colors = colors,
-                    handoffReady = handoffReady,
-                    handoffProgress = handoffPullProgress,
-                    modifier = Modifier
-                        .onGloballyPositioned { handleCoords = it }
-                        .pointerInput(Unit) {
-                            handleRootVerticalDrag(
-                                getCoords = { handleCoords },
-                                pass = PointerEventPass.Main,
-                                shouldStart = { true },
-                                onDragStart = { startDragState.value() },
-                                onDrag = { deltaRootY -> dragByState.value(deltaRootY, true) },
-                                onDragEnd = { finishDragState.value(true, true) },
-                                onDragCancel = { finishDragState.value(false, false) },
-                            )
-                        },
-                )
+                // [Eta-Fork] 拖拽手柄保持整行宽度承接上拉接管手势；"打开画面"按钮浮在右侧，
+                // 仅在虚拟屏有 app 时出现。按钮 clickable 会消费事件，手柄在 Main pass 见到 consumed 即退出，不会误触发上拉。
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    DragHandle(
+                        colors = colors,
+                        handoffReady = handoffReady,
+                        handoffProgress = handoffPullProgress,
+                        modifier = Modifier
+                            .onGloballyPositioned { handleCoords = it }
+                            .pointerInput(Unit) {
+                                handleRootVerticalDrag(
+                                    getCoords = { handleCoords },
+                                    pass = PointerEventPass.Main,
+                                    shouldStart = { true },
+                                    onDragStart = { startDragState.value() },
+                                    onDrag = { deltaRootY -> dragByState.value(deltaRootY, true) },
+                                    onDragEnd = { finishDragState.value(true, true) },
+                                    onDragCancel = { finishDragState.value(false, false) },
+                                )
+                            },
+                    )
+                    if (canOpenVirtualApp) {
+                        Text(
+                            text = stringResource(R.string.overlay_result_open_virtual_app),
+                            color = colors.accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 16.dp)
+                                .clickable(onClick = onOpenVirtualApp),
+                        )
+                    }
+                }
                 var listBoxCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
                 Box(
                     modifier = Modifier

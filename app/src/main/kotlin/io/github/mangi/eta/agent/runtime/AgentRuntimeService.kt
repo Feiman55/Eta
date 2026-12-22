@@ -1240,6 +1240,16 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             } else {
                 dismissAndStop()
             }
+        } else if (run?.request?.handoff?.source == AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE &&
+            run.hasExecutedForegroundTool == true
+        ) {
+            // [Eta-Fork][连续对话] 语音入口的结果卡片被跳过，走轻量收尾：
+            // 与"弹卡片成功"分支等价——发布执行态但不调用 dismissAndStop，避免释放虚拟屏，
+            // 让语音浮窗上的"打开画面"入口仍能把虚拟屏 app 移交主屏（handoff 内部会释放虚拟屏）。
+            overlayHost.resetExpansion()
+            removeAmbientWindows()
+            publishExecutionState()
+            mainHandler.removeCallbacksAndMessages(hideToken)
         } else {
             dismissAndStop()
         }

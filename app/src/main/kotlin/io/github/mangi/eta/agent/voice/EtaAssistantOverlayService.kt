@@ -51,6 +51,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.overlay.AgentOverlayVisibilityPolicy
+import io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayController
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.archive.AgentExternalArchivePayload
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeClient
@@ -383,6 +384,9 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         val view = createComposeView {
             val appearance by AppearanceSettingsRepository.settingsFlow()
                 .collectAsStateWithLifecycle(initialValue = AppearanceSettings())
+            // [Eta-Fork] 语音场景不弹结果卡片，"打开画面"入口随虚拟屏承载的 app 出现。
+            val virtualDisplay by VirtualDisplayController.snapshots.collectAsStateWithLifecycle()
+            val canOpenVirtualApp = virtualDisplay.active && virtualDisplay.packageName.isNotBlank()
             AgentAppTheme(
                 appearance = appearance,
                 applyDensityScale = false,
@@ -445,6 +449,9 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                         handoffRunning = handoffInProgress,
                         exitRequested = handoffExitRequested,
                         onOpenConversation = ::openConversation,
+                        // [Eta-Fork] 虚拟屏 app 移交主屏，替代被跳过的结果卡片"打开画面"按钮
+                        canOpenVirtualApp = canOpenVirtualApp,
+                        onOpenVirtualApp = ::openVirtualAppOnMainDisplay,
                     )
                 }
             }
@@ -1020,6 +1027,23 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             if (handoffInProgress) {
                 AndroidAgentLogger.warn("Eta assistant handoff timed out waiting for chat")
                 handoffInProgress = false
+            }
+        }
+    }
+
+    /**
+     * [Eta-Fork] 把虚拟屏中正在运行的应用移交到物理主屏，替代被跳过的结果卡片"打开画面"按钮。
+     * handoffToMainDisplay 内部含同步 root task 迁移与动画等待，必须放到后台线程执行。
+     */
+    private fun openVirtualAppOnMainDisplay() {
+        scope.launch(Dispatchers.Default) {
+            val moved = runCatching { VirtualDisplayController.handoffToMainDisplay(this@EtaAssistantOverlayService) }
+                .getOrElse {
+                    AndroidAgentLogger.warn("Eta voice virtual app handoff failed: ${it.javaClass.simpleName}")
+                    false
+                }
+            if (!moved) {
+                AndroidAgentLogger.warn("Eta voice virtual app handoff returned false")
             }
         }
     }

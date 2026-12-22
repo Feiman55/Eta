@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.voice
 
 import android.app.Activity
 import android.app.ActivityOptions
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -44,16 +45,23 @@ class EtaVoiceAssistBridgeActivity : Activity() {
         }
 
         // [Eta-Fork] 语音唤醒：保持可见直到浮层关闭，避免锁屏下浮层 1 秒后被 Keyguard 挡住。
-        // 重拉保活一律保持可见，直到浮层真正关闭才由广播结束自己。
-        val keepUntilDismiss = isReattachIntent(intent) ||
-            intent?.getBooleanExtra(EXTRA_KEEP_UNTIL_DISMISS, false) == true
+        // [Eta-Fork][连续对话] GUI 后重拉桥：与解锁唤醒一致——解锁态只借用一次「可见 Activity」
+        // 身份让麦克风前台服务能启动，随后立即 finish，避免长时间占前台压停后台媒体（如视频）；
+        // 锁屏态仍需桥撑住浮层，保持可见直到关闭广播。
+        val keepUntilDismiss = when {
+            isReattachIntent(intent) -> isKeyguardLocked()
+            else -> intent?.getBooleanExtra(EXTRA_KEEP_UNTIL_DISMISS, false) == true
+        }
         if (keepUntilDismiss) {
             registerDismissReceiver()
         } else {
-            // 快捷开关等历史入口：立即结束，行为不变
+            // 快捷开关 / 解锁唤醒 / 解锁重拉：立即结束，行为与历史一致
             finish()
         }
     }
+
+    private fun isKeyguardLocked(): Boolean =
+        getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
 
     /**
      * [Eta-Fork] 桥为 singleTask：GUI 操作期间若桥实例仍在，重新拉起不会再走 onCreate，
@@ -62,8 +70,12 @@ class EtaVoiceAssistBridgeActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (isReattachIntent(intent) && dismissReceiver == null) {
-            registerDismissReceiver()
+        if (!isReattachIntent(intent)) return
+        // 与 onCreate 一致：解锁态重拉只借用可见身份后立即结束，锁屏态保持保活。
+        if (isKeyguardLocked()) {
+            if (dismissReceiver == null) registerDismissReceiver()
+        } else {
+            finish()
         }
     }
 

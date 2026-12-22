@@ -44,11 +44,18 @@ internal object AgentOverlayVisibilityPolicy {
         etaUiInForeground &&
         handoffSource == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE
 
+    /**
+     * [Eta-Fork] 结果卡片（完成 / 回到 Eta / 打开画面）只给 App 自身对话框发起的任务：
+     * 语音唤醒、快捷开关、语音会话统一带 ETA_VOICE_HANDOFF_SOURCE，它们由语音浮窗承载续听，
+     * 再弹半屏结果卡片会盖在浮窗上，故直接跳过；收尾走 dismissAndStop，不影响独立语音浮窗。
+     */
     internal fun shouldShowResultCard(
         hasExecutedForegroundTool: Boolean,
         handoffSource: String?,
         etaUiInForeground: Boolean,
-    ): Boolean = hasExecutedForegroundTool && !shouldSuppressOverlayInEtaUi(handoffSource, etaUiInForeground, virtualDisplayActive = false)
+    ): Boolean = hasExecutedForegroundTool &&
+        handoffSource != AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE &&
+        !shouldSuppressOverlayInEtaUi(handoffSource, etaUiInForeground, virtualDisplayActive = false)
 
     /**
      * 决定是否撤销执行通知的 Live Update（灵动岛 / 流体云）提升，仅保留普通前台通知：
