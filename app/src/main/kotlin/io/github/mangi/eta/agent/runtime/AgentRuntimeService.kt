@@ -128,8 +128,19 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         serviceScope.launch {
             VirtualDisplayController.snapshots.collect { snapshot ->
                 if (overlayHost.updateVirtualDisplay(snapshot)) {
-                    displayedRun?.let(::syncActiveRunOverlayVisibility)
-                    publishExecutionState()
+                    val run = displayedRun
+                    // [Eta-Fork][连续对话] 语音入口的虚拟屏由 active 变 inactive，只可能是
+                    // 用户点了语音面板的"打开画面"把 app 移交主屏。任务此前已轻量收尾、胶囊已关，
+                    // 若继续走 sync 会把胶囊错误重弹且之后再无人关闭；这里直接走完整收尾
+                    // （清 displayedRun + 关所有窗口），与结果卡片的 onDismissResult 对称。
+                    if (!snapshot.active &&
+                        run?.request?.handoff?.source == AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE
+                    ) {
+                        dismissAndStop()
+                    } else {
+                        run?.let(::syncActiveRunOverlayVisibility)
+                        publishExecutionState()
+                    }
                 }
             }
         }
