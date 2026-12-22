@@ -69,6 +69,8 @@ internal class SpeechInputController(
     private val loadCredentials: suspend () -> SpeechCredentials = { SpeechSettingsRepository.credentials(context) },
     private val onHoldResult: ((String) -> Unit)? = null,
     private val onResult: (String) -> Unit,
+    /** [Eta-Fork] 本地命令拦截：返回 true 表示命令已被消费，不再精炼、不提交大模型。 */
+    private val onLocalCommand: ((String) -> Boolean)? = null,
 ) {
     private val mutableState = MutableStateFlow(SpeechInputState())
     val state = mutableState.asStateFlow()
@@ -188,6 +190,12 @@ internal class SpeechInputController(
                         SpeechErrorCode.NO_SPEECH,
                         AppStrings.get(R.string.voice_i18n_no_speech_recognized, "没有识别到语音，请重试"),
                     )
+                }
+                // [Eta-Fork] 语音关闭命令在文本精炼之前本地拦截：命中则由上层关闭浮窗，
+                // 不精炼、不提交大模型、不烧 token，也不进入失败态。仅处理仍属于当前会话的结果。
+                if (generation == session && onLocalCommand?.invoke(text) == true) {
+                    cancel()
+                    return@launch
                 }
                 val final = refined(session, config.refineTranscript, text)
                 if (generation == session) {

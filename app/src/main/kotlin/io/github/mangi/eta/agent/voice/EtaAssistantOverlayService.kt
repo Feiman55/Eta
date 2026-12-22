@@ -138,6 +138,16 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                 continuousEmptyRounds = 0
                 submitPromptInternal(text, fromSpeech = true)
             },
+            // [Eta-Fork] 语音关闭命令：在文本精炼/大模型之前本地拦截，直接收起浮窗结束对话。
+            onLocalCommand = { raw ->
+                if (matchesCloseCommand(raw)) {
+                    AndroidAgentLogger.info("Eta voice close command recognized, dismissing overlay")
+                    mainHandler.post { dismissAndStop() }
+                    true
+                } else {
+                    false
+                }
+            },
         )
     }
     private val conversationKey = "eta_assistant_${UUID.randomUUID()}"
@@ -1062,6 +1072,33 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     }
 
     internal companion object {
+        /** [Eta-Fork] 语音关闭命令词；归一化后整句精确匹配才生效，避免误伤正常指令。 */
+        private val CLOSE_COMMAND_WORDS = listOf("关闭", "退出", "退下", "结束")
+        private val CLOSE_TRAILING_TOKENS = listOf("吧", "嘛", "呀", "啊", "哦", "噢", "呢", "呐", "啦", "了")
+
+        /**
+         * 判断一句话是否为语音关闭命令。
+         * 归一化：去掉所有非中文/字母/数字字符（标点、空格），再剥掉句末语气词，
+         * 最后整句必须恰好等于某个命令词——防止「退出群聊」「关闭WiFi」这类正常指令被误判。
+         */
+        internal fun matchesCloseCommand(raw: String): Boolean {
+            val core = raw.filter { it.isLetterOrDigit() || it.code in 0x4E00..0x9FFF }
+            if (core.isBlank()) return false
+            var normalized = core
+            var stripped = true
+            while (stripped && normalized.isNotEmpty()) {
+                stripped = false
+                for (token in CLOSE_TRAILING_TOKENS) {
+                    if (normalized.length > token.length && normalized.endsWith(token)) {
+                        normalized = normalized.removeSuffix(token)
+                        stripped = true
+                        break
+                    }
+                }
+            }
+            return normalized in CLOSE_COMMAND_WORDS
+        }
+
         const val ACTION_SHOW = "io.github.mangi.eta.agent.voice.SHOW"
         const val ACTION_OPEN_CONVERSATION = "io.github.mangi.eta.agent.voice.OPEN_CONVERSATION"
         const val EXTRA_CONVERSATION_KEY = "io.github.mangi.eta.agent.voice.extra.CONVERSATION_KEY"
