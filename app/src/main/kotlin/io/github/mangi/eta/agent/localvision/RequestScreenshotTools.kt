@@ -1,7 +1,7 @@
 package io.github.mangi.eta.agent.localvision
 
 import io.github.mangi.eta.agent.device.RootShellDeviceController
-import io.github.mangi.eta.agent.model.AgentModelClient
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.catalog.AgentToolSchema
 import io.github.mangi.eta.core.AndroidAgentLogger
 import org.json.JSONArray
