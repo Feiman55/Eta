@@ -1074,24 +1074,36 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     internal companion object {
         /** [Eta-Fork] 语音关闭命令词；归一化后整句精确匹配才生效，避免误伤正常指令。 */
         private val CLOSE_COMMAND_WORDS = listOf("关闭", "退出", "退下", "结束")
+        /** 句末语气词。 */
         private val CLOSE_TRAILING_TOKENS = listOf("吧", "嘛", "呀", "啊", "哦", "噢", "呢", "呐", "啦", "了")
+        /** 句首填充词：口述前常见的停顿（嗯/呃/啊），识别文本里会粘连在命令词前。 */
+        private val CLOSE_LEADING_TOKENS = listOf("嗯", "恩", "呃", "啊", "哎", "唉", "诶", "欸", "额", "哦", "噢", "喂")
 
         /**
          * 判断一句话是否为语音关闭命令。
-         * 归一化：去掉所有非中文/字母/数字字符（标点、空格），再剥掉句末语气词，
+         * 归一化：去掉所有非中文/字母/数字字符（标点、空格），再交替剥掉句首填充词与句末语气词，
          * 最后整句必须恰好等于某个命令词——防止「退出群聊」「关闭WiFi」这类正常指令被误判。
+         * 例如「恩 呃 啊 关闭」「嗯，退出吧」「结束。」都应命中。
          */
         internal fun matchesCloseCommand(raw: String): Boolean {
             val core = raw.filter { it.isLetterOrDigit() || it.code in 0x4E00..0x9FFF }
             if (core.isBlank()) return false
             var normalized = core
-            var stripped = true
-            while (stripped && normalized.isNotEmpty()) {
-                stripped = false
+            var changed = true
+            while (changed && normalized.isNotEmpty()) {
+                changed = false
+                for (token in CLOSE_LEADING_TOKENS) {
+                    if (normalized.length > token.length && normalized.startsWith(token)) {
+                        normalized = normalized.removePrefix(token)
+                        changed = true
+                        break
+                    }
+                }
+                if (changed) continue
                 for (token in CLOSE_TRAILING_TOKENS) {
                     if (normalized.length > token.length && normalized.endsWith(token)) {
                         normalized = normalized.removeSuffix(token)
-                        stripped = true
+                        changed = true
                         break
                     }
                 }
