@@ -614,9 +614,24 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                         messages = finishRunMessages(runId, result),
                     )
                 }
+                // [Eta-Fork][连续对话] GUI 操作期间收起了浮窗，结果回来后：
+                // 连续对话 + 未移交 Runtime 时一律恢复浮窗（成功续听、失败显示错误态可重试），
+                // 而不是收尾停服。浮窗身份（conversationKey）与历史都在 Service 实例上，
+                // 重建窗口不新建会话。失败不在此处自动开麦，交由 maybeContinueDialogue(false) 跳过。
+                val restoreForDialogue = hiddenForForegroundOperation &&
+                    continuousDialogue && !handedToRuntime
+                if (restoreForDialogue) {
+                    hiddenForForegroundOperation = false
+                    // 重拉透明桥：为重新开麦时的 microphone 前台服务提供可见 Activity。
+                    // singleTask 下若桥仍在只走 onNewIntent、不重置会话。
+                    EtaVoiceAssistBridgeActivity.reattach(this@EtaAssistantOverlayService)
+                    // 轻量重建原浮窗（220dp / 0.3 半透明面板），不动会话状态与历史消息。
+                    if (windowView == null) showWindow()
+                }
                 // [Eta-Fork] 结果播报不再要求浮窗可见或屏幕点亮：
                 // 浮窗已转交 Runtime、或用户已锁屏时同样朗读结果；
                 // 播放期间由 AssistantSpeechForeground 把本服务提升为 mediaPlayback 前台服务承载 TTS。
+                // GUI 恢复路径下标志已复位，故补播报也能正常触发；真正的 GUI 隐藏（非连续）仍不打断目标应用。
                 if (!hiddenForForegroundOperation && result.ok &&
                     speechConfig?.autoSpeak == true && speechConfig.tts != TtsProvider.NONE) {
                     val messageId = uiState.messages.filterIsInstance<AgentMessageUi>().lastOrNull()?.id ?: runId
@@ -626,7 +641,8 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                 if (!hiddenForForegroundOperation) {
                     updateSoftInput(visible = false)
                 }
-                hiddenForForegroundOperation || handedToRuntime
+                // [Eta-Fork][连续对话] GUI 隐藏不再作为停服判据；仅移交 Runtime 或非连续对话才收尾。
+                handedToRuntime || (!continuousDialogue && hiddenForForegroundOperation)
             }
             runtimeClient.ackResult(runId)
             // [Eta-Fork] 连续对话：任务成功且浮层仍在时，播报结束后自动重新开麦

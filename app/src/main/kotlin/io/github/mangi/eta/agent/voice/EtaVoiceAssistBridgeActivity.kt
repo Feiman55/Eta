@@ -1,11 +1,14 @@
 package io.github.mangi.eta.agent.voice
 
 import android.app.Activity
+import android.app.ActivityOptions
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Build
 import android.os.Bundle
+import android.app.PendingIntent
 
 /**
  * 瞬时桥接 Activity。
@@ -28,15 +31,22 @@ class EtaVoiceAssistBridgeActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // 首选 voice interaction 会话（与长按电源键一致），失败回退浮层，两者都不启动其它界面。
-        // [Eta-Fork] 桥仅被语音唤醒与快捷开关使用，两者都需要连续对话，故统一传 true；
-        // 长按电源键不经过本 Activity，行为保持原样。
-        if (!EtaVoiceInteractionService.requestSession()) {
-            EtaAssistantOverlayService.show(this, null, continuousDialogue = true)
+        // [Eta-Fork] 重拉保活：连续对话经过 GUI 操作后，浮窗重建前重新拉起桥，
+        // 仅为麦克风前台服务提供「可见 Activity」身份。此时会话与浮窗已存在，
+        // 绝不能重新 requestSession/show，否则会清空会话历史、起新会话。
+        if (!isReattachIntent(intent)) {
+            // 首选 voice interaction 会话（与长按电源键一致），失败回退浮层，两者都不启动其它界面。
+            // [Eta-Fork] 桥仅被语音唤醒与快捷开关使用，两者都需要连续对话，故统一传 true；
+            // 长按电源键不经过本 Activity，行为保持原样。
+            if (!EtaVoiceInteractionService.requestSession()) {
+                EtaAssistantOverlayService.show(this, null, continuousDialogue = true)
+            }
         }
 
-        // [Eta-Fork] 语音唤醒：保持可见直到浮层关闭，避免锁屏下浮层 1 秒后被 Keyguard 挡住
-        val keepUntilDismiss = intent?.getBooleanExtra(EXTRA_KEEP_UNTIL_DISMISS, false) == true
+        // [Eta-Fork] 语音唤醒：保持可见直到浮层关闭，避免锁屏下浮层 1 秒后被 Keyguard 挡住。
+        // 重拉保活一律保持可见，直到浮层真正关闭才由广播结束自己。
+        val keepUntilDismiss = isReattachIntent(intent) ||
+            intent?.getBooleanExtra(EXTRA_KEEP_UNTIL_DISMISS, false) == true
         if (keepUntilDismiss) {
             registerDismissReceiver()
         } else {
@@ -44,6 +54,21 @@ class EtaVoiceAssistBridgeActivity : Activity() {
             finish()
         }
     }
+
+    /**
+     * [Eta-Fork] 桥为 singleTask：GUI 操作期间若桥实例仍在，重新拉起不会再走 onCreate，
+     * 而是走这里。此时同样只做保活，绝不重新初始化会话。
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (isReattachIntent(intent) && dismissReceiver == null) {
+            registerDismissReceiver()
+        }
+    }
+
+    private fun isReattachIntent(intent: Intent?): Boolean =
+        intent?.getBooleanExtra(EXTRA_REATTACH_ONLY, false) == true
 
     private fun registerDismissReceiver() {
         val receiver = object : BroadcastReceiver() {
@@ -77,6 +102,41 @@ class EtaVoiceAssistBridgeActivity : Activity() {
         /** [Eta-Fork] 为 true 时保持桥可见直到收到浮层关闭广播；默认 false（立即 finish）。 */
         const val EXTRA_KEEP_UNTIL_DISMISS =
             "io.github.mangi.eta.extra.BRIDGE_KEEP_UNTIL_DISMISS"
+
+        /** [Eta-Fork] 重拉保活标记：只借用可见 Activity 身份，不重新初始化会话。 */
+        const val EXTRA_REATTACH_ONLY =
+            "io.github.mangi.eta.extra.BRIDGE_REATTACH_ONLY"
+
+        /**
+         * [Eta-Fork] 连续对话经过 GUI 操作后重拉桥，供麦克风前台服务取得可见 Activity。
+         * 用 PendingIntent + 后台启动放行，与 tile / 浮窗交接保持一致的写法。
+         */
+        fun reattach(context: Context) {
+            val intent = Intent(context, EtaVoiceAssistBridgeActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra(EXTRA_REATTACH_ONLY, true)
+            val creatorOptions = ActivityOptions.makeBasic().apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    pendingIntentCreatorBackgroundActivityStartMode =
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                }
+            }.toBundle()
+            val pendingIntent = PendingIntent.getActivity(
+                context, REATTACH_REQUEST_CODE, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                creatorOptions,
+            )
+            val senderOptions = ActivityOptions.makeBasic().apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    pendingIntentBackgroundActivityStartMode =
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                }
+            }.toBundle()
+            runCatching { pendingIntent.send(context, 0, null, null, null, null, senderOptions) }
+                .onFailure { android.util.Log.w("EtaBridge", "reattach failed: ${it.javaClass.simpleName}") }
+        }
+
+        private const val REATTACH_REQUEST_CODE = 0x52454154
 
         /** [Eta-Fork] 浮层关闭广播，由 EtaAssistantOverlayService 发出。 */
         private const val ACTION_OVERLAY_CLOSED =
