@@ -222,16 +222,21 @@ internal object ReplyMessageTools {
             ?: return needDecision(TOOL_CONFIRM_SEND, "已点击发送，但无法截图确认结果；请查看界面，本工具不会自动重发。", emptyList(), null)
         val doneBoxes = ocr(context, doneObs).orEmpty()
         val doneBottom = bottomBoxes(doneBoxes, doneObs.coordinateSpace)
-        val stillThere = doneBottom.any { fuzzyContains(it.text, text) }
-        if (stillThere) {
-            return needDecision(TOOL_CONFIRM_SEND, "已点发送，但输入框仍可见目标内容，无法确认是否成功；请查看界面，本工具不会自动重发。", doneBottom, doneObs.coordinateSpace)
+        // 发送成功的判据是「发送」按钮消失：有文字输入时工具栏才显示「发送」，
+        // 发出后输入框清空、按钮变回语音/加号。不能用「目标文字是否还在」判断——
+        // 发出去的消息会在聊天区生成一条含同样文字的气泡，正好落在底部区域造成假阴性。
+        val sendStillThere = doneBottom.any { containsAny(listOf(it), listOf("发送")) }
+        if (sendStillThere) {
+            // 发送按钮仍在 = 大概率没发出去，这才是真正值得交回模型的失败。
+            return needDecision(TOOL_CONFIRM_SEND, "点击发送后「发送」按钮仍在，疑似未发送成功；请查看界面，本工具不会自动重发。", doneBottom, doneObs.coordinateSpace)
         }
+        // 发送按钮已消失 = 判成功，直接返回，不再让模型多核对一轮。
         return JSONObject()
             .put("tool", TOOL_CONFIRM_SEND)
             .put("status", "success")
             .put("ok", true)
             .put("sent", text)
-            .put("message", "已点击发送，发送后输入框已清空。")
+            .put("message", "已点击发送，发送按钮已消失，判定发送成功。")
             .toString()
     }
 
