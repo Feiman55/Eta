@@ -160,7 +160,7 @@ internal object ReplyMessageTools {
         if (containsAny(bottom, listOf("说话", "按住说话")) && !containsAny(bottom, listOf("转文字"))) {
             return needDecision(
                 TOOL_REPLY_MESSAGE,
-                "当前是语音输入模式（底部为「按住 说话」），键盘切换图标无文字、无法可靠定位；请点底部最左侧键盘图标切到文字输入后重试。本工具未发送。",
+                "当前是语音输入模式（底部为「按住 说话」），键盘切换图标无文字、工具无法可靠定位，故交回你处理；请点底部最左侧键盘图标切到文字输入模式，切换后重新调用 reply_message(contact, text)，本工具会自动写剪贴板并发 PASTE 键完成粘贴，不要自己输入文字、也不要自己点发送。本工具未发送。",
                 bottom, chatObs.coordinateSpace,
             )
         }
