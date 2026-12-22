@@ -95,7 +95,7 @@ internal object LocalVisionTools {
                     "local_ocr_hint",
                     JSONObject()
                         .put("coordinate_space", "screen")
-                        .put("note", "节点为空，已在设备端本地 OCR 出以下屏幕文字，每行格式为「文字|x,y」，坐标是 screen 真实像素，直接用 x,y 点击即可，无需自己数像素；本轮截图已省略，动作结果请依据 after 的状态变化与 UI 树文字核对。若目标是纯图标/地图/二维码等无文字内容，请重新观察并请求截图，届时会自动降级为截图由你自行识别坐标。")
+                        .put("note", "节点为空，已在设备端本地 OCR 出以下屏幕文字，每行格式为「文字|x,y」，坐标是 screen 真实像素，直接用 x,y 点击即可，无需自己数像素；本轮截图已省略，动作结果请依据 after 的状态变化与 UI 树文字核对。若这些文字里没有你要找的目标（纯图标/图片/地图/二维码等无文字内容，或目标被认错），请调用 request_screenshot 获取当前界面截图自行看图识别坐标，不要反复 observe_screen，也不要用 shell 自行拷贝图片。")
                         .put("lines", compact.toString()),
                 )
                 .toString()

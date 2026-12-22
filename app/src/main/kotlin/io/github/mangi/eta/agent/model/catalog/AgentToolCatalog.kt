@@ -28,6 +28,8 @@ internal object AgentToolCatalog {
             io.github.mangi.eta.agent.localvision.LocalVisionTools.appendTo(tools)
             // [Eta-Fork][LocalVision] 虚拟屏回消息确定性工具（准备/确认两段式），删除本行即可整体撤销
             io.github.mangi.eta.agent.localvision.ReplyMessageTools.appendTo(tools)
+            // [Eta-Fork][LocalVision] 显式看图工具：OCR hint 无目标文字时给模型一条正规看图通道，删除本行即可整体撤销
+            io.github.mangi.eta.agent.localvision.RequestScreenshotTools.appendTo(tools)
             AgentTextSystemToolCatalog.appendTo(tools)
             AgentDeviceToolCatalog.appendTo(
                 tools,
@@ -86,9 +88,9 @@ internal object AgentToolCatalog {
      */
     private fun applyLocalOcrObserveGuidance(tools: JSONArray) {
         val descMarker = "节点为空、目标无法唯一识别、界面以 Canvas/地图/图片/二维码等视觉内容为主，或任务依赖颜色、图像、空间布局时，显式设置 include_screenshot=true"
-        val descReplacement = "节点为空或目标无法唯一定位、界面文字可见但 UI 树缺失时，传 include_screenshot=true；系统会先做设备端本地 OCR，命中时返回 local_ocr_hint（屏幕文字坐标）并省略截图，直接用其中的 screen 坐标点击即可，动作结果依据 after 的状态变化与 UI 树文字核对，无需自己数像素；仅当返回没有 local_ocr_hint 或为空（纯图标、地图、颜色、二维码等无文字内容）时，才会附上截图供你自行识别坐标"
+        val descReplacement = "节点为空或目标无法唯一定位、界面文字可见但 UI 树缺失时，传 include_screenshot=true；系统会先做设备端本地 OCR，命中时返回 local_ocr_hint（屏幕文字坐标）并省略截图，直接用其中的 screen 坐标点击即可，动作结果依据 after 的状态变化与 UI 树文字核对，无需自己数像素；本地 OCR 只要识别出任意文字就会省略截图，若 local_ocr_hint 里没有你要找的目标文字（纯图标、图片、地图、二维码或 OCR 认错字），请调用 request_screenshot 获取当前界面截图自行看图识别坐标，不要反复 observe_screen，也不要用 shell 自行拷贝图片"
         val paramMarker = "是否附加当前屏幕原图给模型，默认 false；仅在 UI 节点不足以完成任务时显式开启"
-        val paramReplacement = "是否附加当前屏幕原图给模型，默认 false；节点不足需要定位时开启。开启后若界面有文字，会改为返回本地 OCR 坐标（local_ocr_hint）并省略本轮截图；仅当无可用文字时才附上截图供模型自行识别坐标"
+        val paramReplacement = "是否附加当前屏幕原图给模型，默认 false；节点不足需要定位时开启。开启后若界面有文字，会返回本地 OCR 坐标（local_ocr_hint）并省略截图；hint 里没有目标文字时改用 request_screenshot 看原图"
         for (index in 0 until tools.length()) {
             val fn = tools.getJSONObject(index).optJSONObject("function") ?: continue
             if (fn.optString("name") != "observe_screen") continue

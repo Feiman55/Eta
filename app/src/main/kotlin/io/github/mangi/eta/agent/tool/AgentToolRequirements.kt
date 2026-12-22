@@ -54,6 +54,8 @@ internal object AgentToolRequirements {
             "local_ocr", "local_locate",
             // [Eta-Fork][LocalVision] 虚拟屏回消息工具（准备/确认两段式）：内部自带环境门控，非虚拟屏交回模型
             "reply_message", "confirm_send",
+            // [Eta-Fork][LocalVision] 显式看图工具：复用现有截图封装，不额外依赖特权
+            "request_screenshot",
         )
         register(
             RootRequirement.PARTIAL,

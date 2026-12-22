@@ -308,6 +308,12 @@ internal class AgentLocalTools(
                         displayId = activeDisplayId,
                     ),
                 )
+                // [Eta-Fork][LocalVision] 显式看图：跳过 OCR 压图，直接返回全量截图；带图 ToolResult 直接透传
+                "request_screenshot" ->
+                    io.github.mangi.eta.agent.localvision.RequestScreenshotTools.execute(
+                        deviceController = deviceController,
+                        displayId = activeDisplayId,
+                    )
                 "release_gui" -> {
                     guiTools.clearObservation()
                     guiControl?.release()
