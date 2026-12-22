@@ -303,6 +303,9 @@ internal object AgentPromptBuilder {
             } else {
                 appendLine("- 默认调用 observe_screen 仅获取 UI 树；节点为空、目标无法唯一识别或依赖图像、地图、二维码等视觉内容时，再传 include_screenshot=true（保持 include_ui_tree=true 同步刷新，禁止把新截图与旧节点混用）。")
             }
+            if (hasLocalVisionTools) {
+                appendLine("- 回复文字消息且能确定「发给谁、回什么」时，直接用 launch_app 的 display=auto 把目标应用启动到后台虚拟屏，启动后直接调用 reply_message(contact, text)，无需先用 observe_screen 查看界面或无障碍节点；工具会自行用本地 OCR 定位会话并核对对象，收到 need_confirm 后再核对 contact_seen / text_seen，一致才调 confirm_send 发送。此例外仅针对纯文字回复。")
+            }
             appendLine("- 点击优先用 tap_element 或 tap_area，输入文本直接用 type_text（中文与长文本直接传入，不经剪贴板）；用户明确要求发送消息时直接完成发送，不追加二次确认。")
             appendLine("- 成功动作返回的 after 已附带新界面与 observation_id；先读 after，screen_changed=false 时更换目标或方式，after 信息足够时直接续用其 observation_id，不要例行调用 observe_screen 或 wait。")
             appendLine("- 跨应用任务默认在后台虚拟屏静默执行，仅在用户明确要求当面打开时设 display=main；后台到达付款、验证或安全页面时调用 present_to_user 交还用户。阶段完成后调用 release_gui；释放、用户接管或状态失配后先重新观察；无障碍不可用报错时动作未执行，不要改用坐标或 Shell 重放。")

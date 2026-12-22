@@ -30,6 +30,7 @@ internal object ReplyMessageTools {
     private const val MAX_CLIPBOARD_CHARS = 4000
     private const val MAX_OCR_BOXES = 60
     private const val SETTLE_MS = 450
+    private const val LOCATE_ATTEMPTS = 3
     private const val BOTTOM_Y_RATIO = 0.80f
 
     fun appendTo(tools: JSONArray) {
@@ -37,8 +38,8 @@ internal object ReplyMessageTools {
             AgentToolSchema.function(
                 name = TOOL_REPLY_MESSAGE,
                 description =
-                    "准备一条文字消息（仅后台虚拟屏场景；若目标应用尚未在虚拟屏，请先用 launch_app 的 display=auto 启动到后台虚拟屏再调用）。" +
-                    "当你能确定「发给谁、发什么」时调用：contact 传联系人显示名，text 传要发送的原文。" +
+                    "准备一条文字消息（仅后台虚拟屏场景；若目标应用尚未在虚拟屏，请先用 launch_app 的 display=auto 启动到后台虚拟屏，启动后直接调用本工具，无需先用 observe_screen 查看界面或无障碍节点）。" +
+                    "当你能确定「发给谁、发什么」时调用：contact 传联系人显示名，text 传要发送的原文；工具会自行用本地 OCR 定位会话并核对对象。" +
                     "工具在设备端用本地 OCR 自行定位会话、核对对象、切换文字输入模式并粘贴文字，不上传截图、不消耗图像 token，" +
                     "但【不会发送】。返回 status=need_confirm 时附上实际会话对象与实际粘贴内容，你必须先核对它们与你传入的 contact/text 是否一致；" +
                     "核对只看核心文字是否一致：OCR 附带的括号、标点、空格属于噪声，不要因多了这类符号就判为不一致；但少字、多字、错字必须判为不一致。" +
@@ -106,7 +107,7 @@ internal object ReplyMessageTools {
                 toolName,
                 "need_decision",
                 message = "当前不在后台虚拟屏。请先用 launch_app 的 display=auto 把目标应用启动到后台虚拟屏，" +
-                    "待 observe_screen 返回 canvas=virtual 后再调用本工具；本工具不会替你决定启动哪个应用。",
+                    "启动后直接调用本工具即可，无需先 observe_screen；本工具不会替你决定启动哪个应用。",
             )
         }
         return try {
@@ -129,16 +130,36 @@ internal object ReplyMessageTools {
     ): String {
         if (contact.isEmpty()) return result(TOOL_REPLY_MESSAGE, "failed", code = "INVALID_ARGUMENT", message = "contact 不能为空")
 
-        val listObs = observe(device, displayId)
-            ?: return result(TOOL_REPLY_MESSAGE, "failed", code = "SCREENSHOT_UNAVAILABLE", message = "无法获取当前界面截图")
-        val listBoxes = ocr(context, listObs).orEmpty()
-        val target = bestMatch(listBoxes, contact)
-            ?: return needDecision(
-                TOOL_REPLY_MESSAGE,
-                "没找到联系人「$contact」；请确认名称，或改用常规 GUI 步骤。本工具未做任何改动。",
-                listBoxes, listObs.coordinateSpace,
-            )
-        val p1 = toPoint(target.centerX, target.centerY, listObs.coordinateSpace)
+        // 启动到虚拟屏后界面可能尚未渲染完，首次抓屏容易拿到空白/加载中画面。
+        // 定位会话做最多 LOCATE_ATTEMPTS 次「截图→OCR→匹配」重试，只读不写，安全。
+        var listObs: RootShellDeviceController.Observation? = null
+        var listBoxes: List<LocalOcr.TextBox> = emptyList()
+        var target: LocalOcr.TextBox? = null
+        for (attempt in 1..LOCATE_ATTEMPTS) {
+            val obs = observe(device, displayId)
+            if (obs == null) {
+                if (attempt == LOCATE_ATTEMPTS) return result(TOOL_REPLY_MESSAGE, "failed", code = "SCREENSHOT_UNAVAILABLE", message = "无法获取当前界面截图")
+                wait(device)
+                continue
+            }
+            val boxes = ocr(context, obs).orEmpty()
+            val match = bestMatch(boxes, contact)
+            if (match != null) {
+                listObs = obs
+                listBoxes = boxes
+                target = match
+                break
+            }
+            listObs = obs
+            listBoxes = boxes
+            if (attempt < LOCATE_ATTEMPTS) wait(device)
+        }
+        val targetBox = target ?: return needDecision(
+            TOOL_REPLY_MESSAGE,
+            "没找到联系人「$contact」；请确认名称，或改用常规 GUI 步骤。本工具未做任何改动。",
+            listBoxes, listObs?.coordinateSpace,
+        )
+        val p1 = toPoint(targetBox.centerX, targetBox.centerY, listObs!!.coordinateSpace)
         device.tap(p1.x, p1.y, displayId)
         wait(device)
 
