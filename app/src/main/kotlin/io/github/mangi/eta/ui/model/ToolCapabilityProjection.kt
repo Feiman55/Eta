@@ -15,9 +15,14 @@ internal fun visibleOnCurrentDevice(
     id: String,
     rootGranted: Boolean,
     colorOs: Boolean,
-    privilegedShell: Boolean = rootGranted,
+    capabilities: AgentToolCapabilities? = null,
 ): Boolean {
+    if (actualToolName(id) == "app_functions" && capabilities != null) {
+        return capabilities.appFunctionsAvailable
+    }
     val requirement = toolCardRequirement(id)
+    // [Eta-Fork] SHELL 级工具在 Shizuku 免 Root 通道下同样可用，优先看 capabilities.privilegedShell。
+    val privilegedShell = capabilities?.privilegedShell ?: rootGranted
     val privilegeOk = when (requirement.rootRequirement) {
         RootRequirement.REQUIRED -> rootGranted
         RootRequirement.SHELL -> privilegedShell
@@ -36,10 +41,10 @@ internal fun projectToolGroups(
     showAll: Boolean,
     rootGranted: Boolean,
     colorOs: Boolean,
-    privilegedShell: Boolean = rootGranted,
+    capabilities: AgentToolCapabilities? = null,
 ): List<ToolGroupUi> =
     groups.map { group ->
-        group.copy(tools = group.tools.filter { showAll || visibleOnCurrentDevice(it.id, rootGranted, colorOs, privilegedShell) })
+        group.copy(tools = group.tools.filter { showAll || visibleOnCurrentDevice(it.id, rootGranted, colorOs, capabilities) })
     }.filter { it.tools.isNotEmpty() }
 
 /** 普通权限的缺失优先给出可执行的授权入口，查看增强说明本身不会请求 Root。 */
@@ -47,6 +52,7 @@ internal fun toolCardAction(id: String, capabilities: AgentToolCapabilities): Ag
     val requirement = toolCardRequirement(id)
     return when (capabilities.unavailableCode(actualToolName(id))) {
         "ROOT_REQUIRED", "DEVICE_UNSUPPORTED" -> AgentToolsAction.OpenEnhancements
+        "NO_APP_FUNCTION_PROVIDERS" -> null
         null -> when {
             id == "web_search" || id == "fetch_url" -> AgentToolsAction.OpenWebToolsSettings
             id == "generate_image" -> AgentToolsAction.OpenImageGenSettings
