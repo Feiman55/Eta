@@ -23,6 +23,11 @@ internal object AgentToolCatalog {
     ): JSONArray =
         capabilities.project(JSONArray().also { tools ->
             AgentContextAppToolCatalog.appendTo(tools)
+            AgentContextAppToolCatalog.appendAppFunctions(
+                tools = tools,
+                allowList = deviceDirectTools,
+                allowExecute = deviceSensitiveActionTools,
+            )
             AgentGestureToolCatalog.appendTo(tools)
             // [Eta-Fork][LocalVision] 本地 OCR 定位工具，独立于上游工具目录，删除本行即可整体撤销
             io.github.mangi.eta.agent.localvision.LocalVisionTools.appendTo(tools)
