@@ -8,9 +8,11 @@ import io.github.mangi.eta.core.AppStrings
 import kotlinx.coroutines.CancellationException
 import io.github.mangi.eta.agent.voice.tts.SpeechAudioOutput
 
-internal class SpeechPcmOutput : SpeechAudioOutput {
+internal class SpeechPcmOutput(
+    private val audioUsage: Int = AudioAttributes.USAGE_ASSISTANT,
+) : SpeechAudioOutput {
     private var track: AudioTrack? = AudioTrack.Builder()
-        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+        .setAudioAttributes(AudioAttributes.Builder().setUsage(audioUsage)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
         .setAudioFormat(AudioFormat.Builder().setSampleRate(SAMPLE_RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())

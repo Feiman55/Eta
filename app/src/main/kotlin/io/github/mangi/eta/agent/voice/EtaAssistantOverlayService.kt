@@ -138,9 +138,21 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                 continuousEmptyRounds = 0
                 submitPromptInternal(text, fromSpeech = true)
             },
-            // [Eta-Fork] 语音关闭命令：在文本精炼/大模型之前本地拦截，直接收起浮窗结束对话。
+            // [Eta-Fork] 语音关闭 / 本地读屏命令：在文本精炼/大模型之前本地拦截，不烧 token。
             onLocalCommand = { raw ->
-                if (matchesCloseCommand(raw)) {
+                val screenReadMode = matchesScreenReadCommand(raw)
+                if (screenReadMode != null) {
+                    AndroidAgentLogger.info("Eta screen read command recognized, mode=$screenReadMode")
+                    mainHandler.post {
+                        dismissAndStop {
+                            io.github.mangi.eta.agent.localvision.ScreenReadController.start(
+                                this@EtaAssistantOverlayService,
+                                screenReadMode,
+                            )
+                        }
+                    }
+                    true
+                } else if (matchesCloseCommand(raw)) {
                     AndroidAgentLogger.info("Eta voice close command recognized, dismissing overlay")
                     mainHandler.post { dismissAndStop() }
                     true
@@ -927,7 +939,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         callbacks.forEach { callback -> callback(success) }
     }
 
-    private fun dismissAndStop() {
+    private fun dismissAndStop(afterDismiss: (() -> Unit)? = null) {
         if (dismissalJob?.isActive == true) return
         // [Eta-Fork] 浮层关闭即结束连续对话，下次唤醒仍是全新会话
         continuousDialogue = false
@@ -940,7 +952,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         handoffExitRequested = true
         dismissalJob = scope.launch(Dispatchers.Main.immediate) {
             delay(HANDOFF_EXIT_DURATION_MS)
-            removeWindow()
+            removeWindow { afterDismiss?.invoke() }
             // [Eta-Fork] 通知语音唤醒服务：浮层已关闭，可以恢复监听
             sendBroadcast(
                 Intent("io.github.mangi.eta.action.VOICE_OVERLAY_CLOSED")
@@ -1109,6 +1121,45 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                 }
             }
             return normalized in CLOSE_COMMAND_WORDS
+        }
+
+        /** [Eta-Fork][LocalVision] 本地读屏 / 记录屏幕文字命令词，归一化后整句精确匹配。 */
+        private val SCREEN_READ_ALOUD_WORDS = listOf(
+            "读屏", "读屏幕", "朗读屏幕", "读一下屏幕", "念一下屏幕",
+            "念一下这一页", "读一下这一页", "念这一页", "朗读这一页",
+        )
+        private val SCREEN_RECORD_WORDS = listOf(
+            "记录屏幕文字", "记录文字", "记录屏幕", "记录这一页文字", "把屏幕文字记录下来",
+        )
+
+        internal fun matchesScreenReadCommand(raw: String): io.github.mangi.eta.agent.localvision.ScreenReadController.Mode? {
+            val core = raw.filter { it.isLetterOrDigit() || it.code in 0x4E00..0x9FFF }
+            if (core.isBlank()) return null
+            var normalized = core
+            var changed = true
+            while (changed && normalized.isNotEmpty()) {
+                changed = false
+                for (token in CLOSE_LEADING_TOKENS) {
+                    if (normalized.length > token.length && normalized.startsWith(token)) {
+                        normalized = normalized.removePrefix(token)
+                        changed = true
+                        break
+                    }
+                }
+                if (changed) continue
+                for (token in CLOSE_TRAILING_TOKENS) {
+                    if (normalized.length > token.length && normalized.endsWith(token)) {
+                        normalized = normalized.removeSuffix(token)
+                        changed = true
+                        break
+                    }
+                }
+            }
+            return when (normalized) {
+                in SCREEN_READ_ALOUD_WORDS -> io.github.mangi.eta.agent.localvision.ScreenReadController.Mode.READ_ALOUD
+                in SCREEN_RECORD_WORDS -> io.github.mangi.eta.agent.localvision.ScreenReadController.Mode.RECORD_ONLY
+                else -> null
+            }
         }
 
         const val ACTION_SHOW = "io.github.mangi.eta.agent.voice.SHOW"

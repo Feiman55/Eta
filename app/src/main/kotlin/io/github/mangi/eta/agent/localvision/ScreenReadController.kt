@@ -1,0 +1,121 @@
+package io.github.mangi.eta.agent.localvision
+
+import android.content.Context
+import android.view.Display
+import io.github.mangi.eta.agent.device.RootShellDeviceController
+import io.github.mangi.eta.core.AndroidAgentLogger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * [Eta-Fork][LocalVision] 本地读屏 / 记录屏幕文字总调度，零模型轮次、零 token。
+ *
+ * 关键时序：先收起语音监听胶囊 → 再取帧 OCR → 最后才创建读屏浮窗；
+ * 取帧时同时把自身包名加入 screenshotExcludedPackages，双保险保证浮窗不进入 OCR 输入。
+ */
+internal object ScreenReadController {
+    enum class Mode { READ_ALOUD, RECORD_ONLY }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
+    private var current: Session? = null
+
+    fun start(context: Context, mode: Mode) {
+        val app = context.applicationContext
+        current?.stop()
+        val session = Session(app)
+        current = session
+        session.run(mode) { if (current === session) current = null }
+    }
+
+    fun stopCurrent() {
+        val session = current ?: return
+        current = null
+        session.stop()
+    }
+
+    private class Session(private val context: Context) {
+        private var playback: ScreenReadPlayback? = null
+        private var overlay: ScreenReadOverlay? = null
+        private var job: Job? = null
+        @Volatile
+        private var stopped = false
+
+        fun run(mode: Mode, onFinish: () -> Unit) {
+            job = scope.launch(Dispatchers.IO) {
+                val device = RootShellDeviceController(
+                    logger = AndroidAgentLogger,
+                    screenshotExcludedPackages = { setOf(context.packageName) },
+                )
+                try {
+                    val observation = device.observe(
+                        includeScreenshot = true,
+                        includeUiTree = false,
+                        maxNodes = 1,
+                        displayId = Display.DEFAULT_DISPLAY,
+                        allowAutoScreenshotFallback = true,
+                    )
+                    val reference = observation.image?.reference
+                    if (reference.isNullOrBlank()) {
+                        AndroidAgentLogger.warn("LocalVision screen read: screenshot unavailable")
+                        return@launch
+                    }
+                    val boxes = LocalOcr.recognize(context, reference).getOrElse { error ->
+                        AndroidAgentLogger.warn("LocalVision screen read OCR failed: ${error.message}")
+                        return@launch
+                    }
+                    val text = ScreenReadText.organize(boxes)
+                    if (text.isBlank()) {
+                        AndroidAgentLogger.info("LocalVision screen read: no text recognized")
+                        return@launch
+                    }
+                    ScreenReadStore.append(context, text)
+                    if (mode == Mode.RECORD_ONLY || stopped) return@launch
+
+                    withContext(Dispatchers.Main) {
+                        if (stopped) return@withContext
+                        val overlayInstance = ScreenReadOverlay(
+                            context = context,
+                            onPause = { playback?.pause() },
+                            onResume = { playback?.resume() },
+                            onStop = { stop(); onFinish() },
+                        )
+                        val playbackInstance = ScreenReadPlayback(context, scope) {
+                            if (!stopped) {
+                                stopped = true
+                                scope.launch(Dispatchers.Main.immediate) {
+                                    overlayInstance.hide()
+                                    overlay = null
+                                    playback = null
+                                    onFinish()
+                                }
+                            }
+                        }
+                        overlay = overlayInstance
+                        playback = playbackInstance
+                        overlayInstance.show()
+                        playbackInstance.start(text)
+                    }
+                } catch (error: Exception) {
+                    AndroidAgentLogger.warn("LocalVision screen read failed: ${error.javaClass.simpleName} ${error.message}")
+                }
+            }
+        }
+
+        fun stop() {
+            if (stopped) return
+            stopped = true
+            job?.cancel()
+            job = null
+            playback?.stop(notify = false)
+            playback = null
+            val overlayToHide = overlay
+            overlay = null
+            scope.launch(Dispatchers.Main.immediate) { overlayToHide?.hide() }
+        }
+    }
+}
