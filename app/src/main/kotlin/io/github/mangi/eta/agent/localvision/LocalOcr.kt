@@ -70,15 +70,8 @@ internal object LocalOcr {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        val decodedBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
-        // PP-OCR 引擎要求软件 ARGB_8888 位图；极少情况下系统返回硬件位图时复制一份。
-        val bitmap = if (decodedBitmap.isHardware) {
-            val software = decodedBitmap.copy(Bitmap.Config.ARGB_8888, false)
-            decodedBitmap.recycle()
-            software
-        } else {
-            decodedBitmap
-        }
+        // BitmapFactory 在 inPreferredConfig=ARGB_8888 下创建软件位图，满足 PP-OCR 引擎要求。
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
         if (bitmap.width <= 0 || bitmap.height <= 0) {
             bitmap.recycle()
             return null
