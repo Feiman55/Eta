@@ -89,7 +89,9 @@ enum class SystemNoticeCode(val wireValue: String) {
     RuntimeFailed("runtime_failed"),
     ModelRetry("model_retry"),
     ContextCompaction("context_compaction"),
-    Interrupted("interrupted");
+    Interrupted("interrupted"),
+    /** [Eta-Fork][LocalVision] 本地 OCR 读屏 / 记录屏幕文字，原文在 detail 中，不进模型上下文。 */
+    ScreenRead("screen_read");
 
     companion object {
         fun fromWireValue(value: String): SystemNoticeCode? = entries.firstOrNull {

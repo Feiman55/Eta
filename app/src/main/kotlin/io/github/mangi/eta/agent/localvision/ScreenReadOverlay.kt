@@ -8,17 +8,18 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.mangi.eta.core.AndroidAgentLogger
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
- * [Eta-Fork][LocalVision] 读屏专用的小型可移动浮窗：只提供「暂停/继续/停止」，不占用大屏、不参与 OCR。
+ * [Eta-Fork][LocalVision] 读屏专用的紧凑可移动浮窗：只提供「暂停/继续/停止」，不占用大屏、不参与 OCR。
  *
  * OCR 取帧发生在浮窗创建之前，因此浮窗不会进入识别输入；若系统未授予悬浮窗权限，
  * 显示失败静默降级，朗读仍照常进行。
+ * FLAG_KEEP_SCREEN_ON 保证朗读期间不息屏，hide() 后由系统自动释放，不残留 WakeLock。
  */
 internal class ScreenReadOverlay(
     private val context: Context,
@@ -29,37 +30,35 @@ internal class ScreenReadOverlay(
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var rootView: View? = null
     private var params: WindowManager.LayoutParams? = null
-    private var pauseButton: Button? = null
     private var paused = false
     private var showing = false
 
     fun show() {
         if (showing) return
         val density = context.resources.displayMetrics.density
-        val pad = (8 * density).toInt()
+        val pad = (5 * density).toInt()
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(pad, (4 * density).toInt(), pad, (4 * density).toInt())
+            setPadding(pad, (2 * density).toInt(), pad, (2 * density).toInt())
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 20 * density
-                setColor(Color.argb(215, 28, 28, 32))
+                cornerRadius = 12 * density
+                setColor(Color.argb(225, 28, 28, 32))
             }
         }
         val label = TextView(context).apply {
-            text = "读屏中"
-            textSize = 13f
+            text = "读屏"
+            textSize = 10f
             setTextColor(Color.WHITE)
-            setPadding((8 * density).toInt(), 0, (8 * density).toInt(), 0)
-            isClickable = true
+            setPadding((5 * density).toInt(), 0, (5 * density).toInt(), 0)
         }
-        val toggle = Button(context).apply {
+        val toggle = TextView(context).apply {
             text = "暂停"
-            textSize = 12f
+            textSize = 10f
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.TRANSPARENT)
-            isAllCaps = false
+            setPadding((5 * density).toInt(), (3 * density).toInt(), (5 * density).toInt(), (3 * density).toInt())
+            isClickable = true
             setOnClickListener {
                 if (paused) {
                     paused = false
@@ -71,14 +70,13 @@ internal class ScreenReadOverlay(
                     onPause()
                 }
             }
-            pauseButton = this
         }
-        val stop = Button(context).apply {
+        val stop = TextView(context).apply {
             text = "停止"
-            textSize = 12f
+            textSize = 10f
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.TRANSPARENT)
-            isAllCaps = false
+            setPadding((5 * density).toInt(), (3 * density).toInt(), (5 * density).toInt(), (3 * density).toInt())
+            isClickable = true
             setOnClickListener { onStop() }
         }
         container.addView(label)
@@ -94,16 +92,19 @@ internal class ScreenReadOverlay(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             type,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
             android.graphics.PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             val screenWidth = context.resources.displayMetrics.widthPixels
-            x = (screenWidth * 0.72f).toInt()
-            y = (110 * density).toInt()
+            x = (screenWidth * 0.78f).toInt()
+            y = (96 * density).roundToInt()
+            alpha = 0.3f
             windowAnimations = 0
         }
-        label.attachDrag(lp)
+        container.attachDrag(lp, listOf(toggle, stop))
 
         try {
             windowManager.addView(container, lp)
@@ -119,41 +120,56 @@ internal class ScreenReadOverlay(
         if (!showing) return
         showing = false
         paused = false
-        pauseButton = null
         runCatching { rootView?.let(windowManager::removeViewImmediate) }
         rootView = null
         params = null
     }
 
-    /** 「读屏中」标签作为拖动手柄：DOWN 即接管，三个按钮保持独立点击。 */
-    private fun View.attachDrag(lp: WindowManager.LayoutParams) {
+    /**
+     * 整个浮窗都可作为拖动手柄；触摸点落在按钮上时放行点击，
+     * 拖动时更新根视图布局（更新子 View 会导致 updateViewLayout 失效）。
+     */
+    private fun View.attachDrag(lp: WindowManager.LayoutParams, buttons: List<View>) {
         var downX = 0f
         var downY = 0f
         var startX = 0
         var startY = 0
-        val slop = 4 * context.resources.displayMetrics.density
+        var dragging = false
+        val slop = 3 * context.resources.displayMetrics.density
         setOnTouchListener { _, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
+                    if (buttons.any { it.containsScreenPoint(event.rawX, event.rawY) }) {
+                        return@setOnTouchListener false
+                    }
                     downX = event.rawX
                     downY = event.rawY
                     startX = lp.x
                     startY = lp.y
+                    dragging = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - downX
                     val dy = event.rawY - downY
-                    if (abs(dx) > slop || abs(dy) > slop) {
-                        lp.x = startX + dx.toInt()
-                        lp.y = (startY + dy.toInt()).coerceAtLeast(0)
+                    if (!dragging && (abs(dx) > slop || abs(dy) > slop)) dragging = true
+                    if (dragging) {
+                        lp.x = startX + dx.roundToInt()
+                        lp.y = (startY + dy.roundToInt()).coerceAtLeast(0)
                         runCatching { windowManager.updateViewLayout(this, lp) }
                     }
                     true
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> true
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dragging
                 else -> false
             }
         }
+    }
+
+    private fun View.containsScreenPoint(x: Float, y: Float): Boolean {
+        val location = IntArray(2)
+        getLocationOnScreen(location)
+        return x >= location[0] && x <= location[0] + width &&
+            y >= location[1] && y <= location[1] + height
     }
 }

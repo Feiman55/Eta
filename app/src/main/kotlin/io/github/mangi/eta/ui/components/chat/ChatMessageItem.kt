@@ -293,16 +293,15 @@ internal fun ChatMessageItem(
                     id = message.id,
                     content = buildString {
                         append(
-                            stringResource(
-                                when (message.code) {
-                                    SystemNoticeCode.Stopped -> R.string.system_notice_stopped
-                                    SystemNoticeCode.EmptyResult -> R.string.system_notice_empty_result
-                                    SystemNoticeCode.ContextCompaction -> R.string.context_compaction
-                                    SystemNoticeCode.ModelRetry -> R.string.system_notice_model_retry
-                                    SystemNoticeCode.RuntimeFailed -> R.string.system_notice_runtime_failed
-                                    SystemNoticeCode.Interrupted -> R.string.system_notice_interrupted
-                                },
-                            ),
+                            when (message.code) {
+                                SystemNoticeCode.Stopped -> stringResource(R.string.system_notice_stopped)
+                                SystemNoticeCode.EmptyResult -> stringResource(R.string.system_notice_empty_result)
+                                SystemNoticeCode.ContextCompaction -> stringResource(R.string.context_compaction)
+                                SystemNoticeCode.ModelRetry -> stringResource(R.string.system_notice_model_retry)
+                                SystemNoticeCode.RuntimeFailed -> stringResource(R.string.system_notice_runtime_failed)
+                                SystemNoticeCode.Interrupted -> stringResource(R.string.system_notice_interrupted)
+                                SystemNoticeCode.ScreenRead -> "屏幕文字记录"
+                            }
                         )
                         message.detail?.takeIf(String::isNotBlank)?.let { detail ->
                             append("\n\n")

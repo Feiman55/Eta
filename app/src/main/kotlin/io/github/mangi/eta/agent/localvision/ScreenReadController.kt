@@ -10,6 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 /**
  * [Eta-Fork][LocalVision] 本地读屏 / 记录屏幕文字总调度，零模型轮次、零 token。
@@ -70,7 +71,16 @@ internal object ScreenReadController {
                         AndroidAgentLogger.warn("LocalVision screen read OCR failed: ${error.message}")
                         return@launch
                     }
-                    val text = ScreenReadText.organize(boxes)
+                    val space = observation.coordinateSpace
+                    val scale = if (space != null && space.screenHeight > 0 && space.screenshotHeight > 0) {
+                        space.screenshotHeight.toFloat() / space.screenHeight.toFloat()
+                    } else 1f
+                    val statusBarCutoff = (ScreenReadText.statusBarCutoff(context) * scale).roundToInt()
+                    val text = ScreenReadText.organize(
+                        boxes = boxes,
+                        topCutoffPx = statusBarCutoff,
+                        screenshotHeightPx = space?.screenshotHeight ?: 0,
+                    )
                     if (text.isBlank()) {
                         AndroidAgentLogger.info("LocalVision screen read: no text recognized boxes=${boxes.size}")
                         return@launch

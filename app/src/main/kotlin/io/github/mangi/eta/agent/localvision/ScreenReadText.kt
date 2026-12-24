@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.localvision
 
+import android.content.Context
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -12,10 +13,29 @@ import kotlin.math.roundToInt
 internal object ScreenReadText {
     private const val MIN_LINE_TOLERANCE = 12
     private const val LINE_HEIGHT_RATIO = 0.6f
+    private val ClockText = Regex("^\\d{1,2}:\\d{2}$")
 
-    fun organize(boxes: List<LocalOcr.TextBox>): String {
+    /** 系统状态栏底部（屏幕像素），用于按物理高度滤掉时间/电量/信号等系统栏文字。 */
+    fun statusBarCutoff(context: Context): Int {
+        val res = context.resources
+        val id = res.getIdentifier("status_bar_height", "dimen", "android")
+        val base = if (id > 0) runCatching { res.getDimensionPixelSize(id) }.getOrDefault(0) else 0
+        val fallback = (28 * res.displayMetrics.density).roundToInt()
+        return (maxOf(base, fallback) + (6 * res.displayMetrics.density).roundToInt())
+    }
+
+    fun organize(
+        boxes: List<LocalOcr.TextBox>,
+        topCutoffPx: Int = 0,
+        screenshotHeightPx: Int = 0,
+    ): String {
         if (boxes.isEmpty()) return ""
-        val valid = boxes.filter { it.text.isNotBlank() }
+        val clockCutoff = if (screenshotHeightPx > 0) screenshotHeightPx * 0.08f else Float.MAX_VALUE
+        val valid = boxes.filter {
+            it.text.isNotBlank() &&
+                !(topCutoffPx > 0 && it.bottom <= topCutoffPx) &&
+                !(it.bottom <= clockCutoff && ClockText.matches(it.text.trim()))
+        }
         if (valid.isEmpty()) return ""
 
         val heights = valid.map { (it.bottom - it.top).coerceAtLeast(1) }.sorted()
@@ -51,6 +71,31 @@ internal object ScreenReadText {
         return lines.joinToString("\n")
     }
 
+    /**
+     * 把整理好的文本按行与句末标点切成短块，保证暂停/继续的粒度足够细，
+     * 不会一句没读完就不得不在「继续」时重读整屏。
+     */
+    fun readableChunks(text: String): List<String> {
+        val maxChars = 60
+        val result = mutableListOf<String>()
+        for (line in text.split('\n').map { it.trim() }.filter { it.isNotBlank() }) {
+            val sentences = line.split(SentenceBreak)
+            var buffer = ""
+            for (sentence in sentences) {
+                val piece = sentence.trim()
+                if (piece.isEmpty()) continue
+                if (buffer.isNotEmpty() && buffer.length + piece.length > maxChars) {
+                    result += buffer
+                    buffer = ""
+                }
+                buffer += piece
+            }
+            if (buffer.isNotBlank()) result += buffer
+        }
+        return result
+    }
+
     private val Whitespace = Regex("\\s+")
     private val MultipleSpaces = Regex(" {2,}")
+    private val SentenceBreak = Regex("(?<=[。！？!?；;：:])")
 }

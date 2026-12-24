@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.voice.audio
 
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AppStrings
@@ -10,10 +11,21 @@ import io.github.mangi.eta.agent.voice.tts.SpeechAudioOutput
 
 internal class SpeechPcmOutput(
     private val audioUsage: Int = AudioAttributes.USAGE_ASSISTANT,
+    private val audioStreamType: Int = AudioManager.STREAM_MUSIC,
 ) : SpeechAudioOutput {
     private var track: AudioTrack? = AudioTrack.Builder()
-        .setAudioAttributes(AudioAttributes.Builder().setUsage(audioUsage)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+        .setAudioAttributes(AudioAttributes.Builder()
+            .setUsage(audioUsage)
+            // 通知/铃声通道用 SONIFICATION，避免 CONTENT_TYPE_SPEECH 被系统映射回媒体音量。
+            .setContentType(
+                if (audioStreamType == AudioManager.STREAM_MUSIC) {
+                    AudioAttributes.CONTENT_TYPE_SPEECH
+                } else {
+                    AudioAttributes.CONTENT_TYPE_SONIFICATION
+                }
+            )
+            .setLegacyStreamType(audioStreamType)
+            .build())
         .setAudioFormat(AudioFormat.Builder().setSampleRate(SAMPLE_RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
         .setBufferSizeInBytes(maxOf(SAMPLE_RATE, AudioTrack.getMinBufferSize(SAMPLE_RATE,

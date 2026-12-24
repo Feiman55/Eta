@@ -1796,16 +1796,20 @@ internal class AgentAppState(
         ) }
     }
 
-    private fun noticeText(code: SystemNoticeCode): String = appContext.getString(
-        when (code) {
-            SystemNoticeCode.Stopped -> R.string.system_notice_stopped
-            SystemNoticeCode.EmptyResult -> R.string.system_notice_empty_result
-            SystemNoticeCode.ContextCompaction -> R.string.context_compaction
-            SystemNoticeCode.ModelRetry -> R.string.system_notice_model_retry
-            SystemNoticeCode.RuntimeFailed -> R.string.system_notice_runtime_failed
-            SystemNoticeCode.Interrupted -> R.string.system_notice_interrupted
-        },
-    )
+    private fun noticeText(code: SystemNoticeCode): String = when (code) {
+        SystemNoticeCode.ScreenRead -> "屏幕文字记录"
+        else -> appContext.getString(
+            when (code) {
+                SystemNoticeCode.Stopped -> R.string.system_notice_stopped
+                SystemNoticeCode.EmptyResult -> R.string.system_notice_empty_result
+                SystemNoticeCode.ContextCompaction -> R.string.context_compaction
+                SystemNoticeCode.ModelRetry -> R.string.system_notice_model_retry
+                SystemNoticeCode.RuntimeFailed -> R.string.system_notice_runtime_failed
+                SystemNoticeCode.Interrupted -> R.string.system_notice_interrupted
+                SystemNoticeCode.ScreenRead -> error("unreachable")
+            },
+        )
+    }
 
     fun sendCurrentMessage(submittedText: String? = null) {
         submitOrQueueCurrentMessage(submittedText = submittedText, immediateInterrupt = false)

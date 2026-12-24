@@ -1244,7 +1244,9 @@ internal fun resolveFinalResultMessageIds(
 }
 
 private fun SystemNoticeMessageUi.isTurnTerminalNotice(): Boolean =
-    code != SystemNoticeCode.ContextCompaction && !id.startsWith("rewrite-result-")
+    code != SystemNoticeCode.ContextCompaction &&
+        code != SystemNoticeCode.ScreenRead &&
+        !id.startsWith("rewrite-result-")
 
 @Composable
 internal fun AgentChatBottomBar(

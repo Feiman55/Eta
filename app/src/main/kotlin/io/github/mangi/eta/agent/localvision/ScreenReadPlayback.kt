@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.localvision
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioManager
 import io.github.mangi.eta.agent.voice.audio.SpeechPcmOutput
 import io.github.mangi.eta.agent.voice.audio.validateSpeechSettings
 import io.github.mangi.eta.agent.voice.tts.SpeechAudioOutput
@@ -48,7 +49,7 @@ internal class ScreenReadPlayback(
             onFinished()
             return
         }
-        chunks = SpeechText.chunks(readable)
+        chunks = ScreenReadText.readableChunks(readable)
         if (chunks.isEmpty()) {
             onFinished()
             return
@@ -95,7 +96,10 @@ internal class ScreenReadPlayback(
         secrets: SpeechCredentials,
         chunk: String,
     ) {
-        val player = SpeechPcmOutput(AudioAttributes.USAGE_NOTIFICATION)
+        val player = SpeechPcmOutput(
+            audioUsage = AudioAttributes.USAGE_NOTIFICATION,
+            audioStreamType = AudioManager.STREAM_NOTIFICATION,
+        )
         output = player
         try {
             var hasAudio = false
@@ -122,6 +126,9 @@ internal class ScreenReadPlayback(
         if (!active || paused) return
         paused = true
         generation++
+        // 被暂停时当前短句已播了一部分，继续应从下一句开始；
+        // 只有一块时保留游标，避免「继续」无事发生。
+        if (chunkIndex < chunks.size - 1) chunkIndex++
         runCatching { output?.close() }
         output = null
         job?.cancel()
@@ -135,10 +142,19 @@ internal class ScreenReadPlayback(
         job = scope.launch(Dispatchers.IO) {
             try {
                 val settings = SpeechSettingsRepository.settings()
+                if (settings.tts == TtsProvider.NONE) {
+                    if (session == generation) finish()
+                    return@launch
+                }
                 val (config, secrets) = SpeechSettingsRepository.resolveDeepSeekFallback(
                     settings,
                     SpeechSettingsRepository.credentials(context),
                 )
+                runCatching { validateSpeechSettings(config, secrets, synthesis = true) }
+                    .onFailure {
+                        if (session == generation) finish()
+                        return@launch
+                    }
                 while (session == generation && !paused && chunkIndex < chunks.size) {
                     playChunk(config, secrets, chunks[chunkIndex])
                     if (session != generation || paused) break
