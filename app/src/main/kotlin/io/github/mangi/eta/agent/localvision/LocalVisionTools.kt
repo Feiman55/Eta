@@ -75,18 +75,24 @@ internal object LocalVisionTools {
             return box.copy(left = p1.x, top = p1.y, right = p2.x + 1, bottom = p2.y + 1)
         }
 
-        // [Eta-Fork][LocalVision] 档位二：boxes 改为紧凑纯文本行「文字|x,y」，去掉 confidence/bounds/JSON 结构，
+        // [Eta-Fork][LocalVision] 紧凑纯文本行「文字|x,y」，可选第三段「版面提示」；
         // 只留前 MAX_HINT_BOXES 个，坐标仍是 screen 真实像素——模型拿到即可直接 tap，不改点击口径。
-        val compact = StringBuilder()
-        boxes
+        val screenBoxes = boxes
             .filter { it.confidence >= CONFIDENCE_THRESHOLD }
             .map(::toScreen)
             .take(MAX_HINT_BOXES)
-            .forEach { box ->
-                if (compact.isNotEmpty()) compact.append('\n')
-                compact.append(box.text.replace('\n', ' ')).append('|')
-                    .append(box.centerX).append(',').append(box.centerY)
-            }
+        val medianHeight = screenBoxes
+            .mapNotNull { (it.bottom - it.top).takeIf { h -> h > 0 } }
+            .sorted()
+            .let { heights -> if (heights.isEmpty()) 0f else heights[heights.size / 2].toFloat() }
+        val compact = StringBuilder()
+        screenBoxes.forEach { box ->
+            if (compact.isNotEmpty()) compact.append('\n')
+            compact.append(box.text.replace('\n', ' ')).append('|')
+                .append(box.centerX).append(',').append(box.centerY)
+            val tag = if (space != null) layoutHint(box, space, medianHeight) else ""
+            if (tag.isNotEmpty()) compact.append('|').append(tag)
+        }
         if (compact.isEmpty()) return passthrough
 
         val enriched = runCatching {
@@ -95,12 +101,45 @@ internal object LocalVisionTools {
                     "local_ocr_hint",
                     JSONObject()
                         .put("coordinate_space", "screen")
-                        .put("note", "节点为空，已在设备端本地 OCR 出以下屏幕文字，每行格式为「文字|x,y」，坐标是 screen 真实像素，直接用 x,y 点击即可，无需自己数像素；本轮截图已省略，动作结果请依据 after 的状态变化与 UI 树文字核对。若这些文字里没有你要找的目标（纯图标/图片/地图/二维码等无文字内容，或目标被认错），请调用 request_screenshot 获取当前界面截图自行看图识别坐标，不要反复 observe_screen，也不要用 shell 自行拷贝图片。")
+                        .put("note", "节点为空，已在设备端本地 OCR 出以下屏幕文字，每行格式为「文字|x,y」，行尾可能附可选第三段「版面提示」（顶/底=上下位置，大/小=相对字号，中=水平居中，标题?/按钮?=按位置与字号推测的角色，仅供参考不代表可点；同名文字如页面标题与按钮请结合位置与字号区分），坐标是 screen 真实像素，直接用 x,y 点击即可，无需自己数像素；本轮截图已省略，动作结果请依据 after 的状态变化与 UI 树文字核对。若这些文字里没有你要找的目标（纯图标/图片/地图/二维码等无文字内容，或目标被认错），请调用 request_screenshot 获取当前界面截图自行看图识别坐标，不要反复 observe_screen，也不要用 shell 自行拷贝图片。")
                         .put("lines", compact.toString()),
                 )
                 .toString()
         }.getOrElse { return passthrough }
         return OcrAnnotated(enriched, true)
+    }
+
+    /**
+     * [Eta-Fork][LocalVision] 版面提示：只复用已有 bounds 与 screen 尺寸做粗分，
+     * 输出「顶/底·大/小·中·标题?/按钮?」短标签作为可选第三段；不删框、不改坐标口径，
+     * 仅作参考线索，不能据此断定可点击性。缺少屏幕尺寸时返回空串保持原格式。
+     */
+    private fun layoutHint(
+        box: LocalOcr.TextBox,
+        space: RootShellDeviceController.CoordinateSpace,
+        medianHeight: Float,
+    ): String {
+        val h = box.bottom - box.top
+        val w = box.right - box.left
+        if (h <= 0 || w <= 0 || space.screenWidth <= 0 || space.screenHeight <= 0) return ""
+        val cy = box.centerY.toFloat() / space.screenHeight.toFloat()
+        val cx = box.centerX.toFloat() / space.screenWidth.toFloat()
+
+        val topZone = cy < 0.16f
+        val bottomZone = cy > 0.80f
+        val large = medianHeight > 0f && h >= medianHeight * 1.35f
+        val small = medianHeight > 0f && h <= medianHeight * 0.75f
+        val centered = kotlin.math.abs(cx - 0.5f) <= 0.06f && w < space.screenWidth * 0.75f
+
+        val tags = ArrayList<String>(4)
+        if (topZone) tags.add("顶") else if (bottomZone) tags.add("底")
+        if (large) tags.add("大") else if (small) tags.add("小")
+        if (centered) tags.add("中")
+        when {
+            topZone && (large || centered) -> tags.add("标题?")
+            bottomZone && box.text.length <= 8 && !large -> tags.add("按钮?")
+        }
+        return tags.joinToString("·")
     }
 
     fun appendTo(tools: JSONArray) {
