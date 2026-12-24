@@ -3175,7 +3175,7 @@ internal class AgentAppState(
             selectedConversationId = newId
             conversationsById = conversationsById + (newId to homeState)
             val assignedProjectId = draftProjectId
-            if (assignedProjectId != null && assignedProjectId in projects) {
+            if (assignedProjectId != null && projects.any { it.id == assignedProjectId }) {
                 conversationProjectIds = conversationProjectIds + (newId to assignedProjectId)
                 draftProjectId = null
             }
