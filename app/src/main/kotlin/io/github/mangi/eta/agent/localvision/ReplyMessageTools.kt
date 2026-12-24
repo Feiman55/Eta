@@ -31,6 +31,7 @@ internal object ReplyMessageTools {
     private const val MAX_OCR_BOXES = 60
     private const val SETTLE_MS = 450
     private const val LOCATE_ATTEMPTS = 3
+    private const val TOP_Y_RATIO = 0.18f
     private const val BOTTOM_Y_RATIO = 0.80f
 
     fun appendTo(tools: JSONArray) {
@@ -72,22 +73,29 @@ internal object ReplyMessageTools {
                 name = TOOL_CONFIRM_SEND,
                 description =
                     "确认并发送上一步 reply_message 已粘贴好的消息（仅后台虚拟屏，且必须已调用 reply_message 并核对无误）。" +
-                    "text 传回你核对过的原文，工具会据此定位发送按钮并在发送后核对结果。" +
+                    "contact 传回你核对过的联系人显示名，text 传回你核对过的原文。" +
+                    "点击发送前工具会用同一帧本地 OCR 再次复核顶部会话对象与底部输入内容，发现已切换会话或正文不在才停止发送并交回你处理；" +
                     "这是不可逆动作：只有你确认对象与内容都正确后才调用；返回 status=success 表示已发送，" +
-                    "need_decision 表示无法确认发送结果（请查看界面，工具不会自动重发），failed 表示失败。",
+                    "need_decision 表示发送前复核未通过或无法确认发送结果（请查看界面，工具不会自动重发），failed 表示失败。",
                 parameters = JSONObject()
                     .put("type", "object")
                     .put(
                         "properties",
                         JSONObject()
                             .put(
+                                "contact",
+                                JSONObject()
+                                    .put("type", "string")
+                                    .put("description", "已核对过的目标联系人显示名，必填，用于发送前复核会话对象。"),
+                            )
+                            .put(
                                 "text",
                                 JSONObject()
                                     .put("type", "string")
-                                    .put("description", "已核对过的消息原文，必填，用于发送后核对。"),
+                                    .put("description", "已核对过的消息原文，必填，用于发送前复核与发送后核对。"),
                             ),
                     )
-                    .put("required", JSONArray().put("text")),
+                    .put("required", JSONArray().put("contact").put("text")),
             ),
         )
     }
@@ -113,8 +121,11 @@ internal object ReplyMessageTools {
             )
         }
         return try {
-            if (toolName == TOOL_CONFIRM_SEND) confirmSend(context, deviceController, displayId, text)
-            else prepare(context, deviceController, displayId, args.optString("contact", "").trim(), text)
+            if (toolName == TOOL_CONFIRM_SEND) {
+                confirmSend(context, deviceController, displayId, args.optString("contact", "").trim(), text)
+            } else {
+                prepare(context, deviceController, displayId, args.optString("contact", "").trim(), text)
+            }
         } catch (t: Throwable) {
             val top = t.stackTrace.firstOrNull()?.toString() ?: "no-stack"
             AndroidAgentLogger.error("$TAG tool=$toolName outcome=exception type=${t.javaClass.simpleName} msg=${t.message} top=$top", t)
@@ -168,10 +179,7 @@ internal object ReplyMessageTools {
         val chatObs = observe(device, displayId)
             ?: return result(TOOL_REPLY_MESSAGE, "failed", code = "SCREENSHOT_UNAVAILABLE", message = "无法获取会话页截图")
         val chatBoxes = ocr(context, chatObs).orEmpty()
-        val topBoxes = chatBoxes.filter { box ->
-            val h = chatObs.coordinateSpace?.screenshotHeight ?: Int.MAX_VALUE
-            box.top in 0 until (h * 0.18f).toInt().coerceAtLeast(1)
-        }
+        val topBoxes = topAreaBoxes(chatBoxes, chatObs.coordinateSpace)
         val header = bestMatch(topBoxes, contact) ?: bestMatch(chatBoxes, contact)
             ?: return needDecision(
                 TOOL_REPLY_MESSAGE,
@@ -227,9 +235,22 @@ internal object ReplyMessageTools {
         }
 
         // 粘贴后读一次，把「实际会话对象 + 实际粘贴内容」交回模型核对。
+        // 两者必须取自同一帧：上面的 header 只是粘贴前的早筛，绝不能当作 contact_seen 交给模型，
+        // 否则粘贴期间切换会话后，模型拿到的仍是旧对象，会误判一致而放行发送。
         val afterObs = observe(device, displayId)
-        val afterBoxes = if (afterObs != null) ocr(context, afterObs).orEmpty() else emptyList()
-        val afterBottom = if (afterObs != null) bottomBoxes(afterBoxes, afterObs.coordinateSpace) else emptyList()
+            ?: return needDecision(
+                TOOL_REPLY_MESSAGE,
+                "粘贴后无法获取截图核对会话对象与内容，未发送；请查看界面后再决定是否发送。",
+                emptyList(), null,
+            )
+        val afterBoxes = ocr(context, afterObs).orEmpty()
+        val afterHeader = bestMatch(topAreaBoxes(afterBoxes, afterObs.coordinateSpace), contact)
+            ?: return needDecision(
+                TOOL_REPLY_MESSAGE,
+                "粘贴后顶部未核到「$contact」，可能已切换会话或顶部被遮挡，未发送；请查看界面后再决定。",
+                afterBoxes, afterObs.coordinateSpace,
+            )
+        val afterBottom = bottomBoxes(afterBoxes, afterObs.coordinateSpace)
         val textSeen = afterBottom.firstOrNull { fuzzyContains(it.text, text) }?.text.orEmpty()
 
         return JSONObject()
@@ -237,13 +258,13 @@ internal object ReplyMessageTools {
             .put("status", "need_confirm")
             .put("ok", true)
             .put("contact_expected", contact)
-            .put("contact_seen", header.text)
+            .put("contact_seen", afterHeader.text)
             .put("text_expected", text)
             .put("text_seen", textSeen)
             .put("message", "消息已粘贴但【未发送】。请核对 contact_seen 与 contact_expected、text_seen 与 text_expected 是否一致；" +
                 "只看核心文字，括号、标点、空格等 OCR 附带符号不算差异，不要因多了这些符号就判不一致；但少字、多字、错字必须判不一致。" +
-                "都一致才调用 confirm_send，否则用常规 GUI 步骤纠正，不要发送。")
-            .put("ocr_lines", linesJson(afterBottom, afterObs?.coordinateSpace))
+                "都一致才调用 confirm_send(contact, text)，否则用常规 GUI 步骤纠正，不要发送。")
+            .put("ocr_lines", linesJson(listOf(afterHeader) + afterBottom, afterObs.coordinateSpace))
             .toString()
     }
 
@@ -252,6 +273,7 @@ internal object ReplyMessageTools {
         context: Context,
         device: RootShellDeviceController,
         displayId: Int,
+        contact: String,
         text: String,
     ): String {
         val obs = observe(device, displayId)
@@ -260,6 +282,34 @@ internal object ReplyMessageTools {
         val bottom = bottomBoxes(boxes, obs.coordinateSpace)
         val sendBox = bottom.firstOrNull { containsAny(listOf(it), listOf("发送")) }
             ?: return needDecision(TOOL_CONFIRM_SEND, "未定位到「发送」按钮，未发送；请按常规步骤点击发送。", bottom, obs.coordinateSpace)
+
+        // 发送前最后一道确定性复核：与「发送」按钮同一帧 OCR，核顶部对象是否仍是目标联系人、
+        // 底部输入框正文是否还在。任一不成立即停止发送，把当前画面交回模型，绝不越过模型核对。
+        if (contact.isEmpty()) {
+            return needDecision(
+                TOOL_CONFIRM_SEND,
+                "confirm_send 缺少 contact 参数，无法复核会话对象，未发送；请重新调用 confirm_send(contact, text)。",
+                boxes, obs.coordinateSpace,
+            )
+        }
+        if (bestMatch(topAreaBoxes(boxes, obs.coordinateSpace), contact) == null) {
+            return needDecision(
+                TOOL_CONFIRM_SEND,
+                "发送前顶部未核到「$contact」，可能已切换会话或顶部被遮挡，未发送；请查看界面后自行处理，本工具不会发送。",
+                boxes, obs.coordinateSpace,
+            )
+        }
+        val bottomText = bottom.joinToString("") { it.text.replace(Regex("\\s+"), "") }
+        val textStillThere = bottom.any { fuzzyContains(it.text, text) } ||
+            fuzzyContains(bottomText, text.replace(Regex("\\s+"), ""))
+        if (!textStillThere) {
+            return needDecision(
+                TOOL_CONFIRM_SEND,
+                "发送前底部未找到待发送正文「$text」，可能输入框被清空或已切换界面，未发送；请查看界面后自行处理，本工具不会发送。",
+                boxes, obs.coordinateSpace,
+            )
+        }
+
         val sendPoint = toPoint(sendBox.centerX, sendBox.centerY, obs.coordinateSpace)
         device.tap(sendPoint.x, sendPoint.y, displayId)
         wait(device)
@@ -353,6 +403,12 @@ internal object ReplyMessageTools {
     private fun isTurnText(text: String): Boolean {
         val t = text.replace(Regex("\\s+"), "")
         return t.contains("转文字") || (t.contains("转") && t.contains("文字"))
+    }
+
+    private fun topAreaBoxes(boxes: List<LocalOcr.TextBox>, space: RootShellDeviceController.CoordinateSpace?): List<LocalOcr.TextBox> {
+        val h = space?.screenshotHeight ?: Int.MAX_VALUE
+        val limit = (h * TOP_Y_RATIO).toInt().coerceAtLeast(1)
+        return boxes.filter { it.top in 0 until limit }
     }
 
     private fun bottomBoxes(boxes: List<LocalOcr.TextBox>, space: RootShellDeviceController.CoordinateSpace?): List<LocalOcr.TextBox> {
