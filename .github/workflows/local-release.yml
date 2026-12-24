@@ -68,6 +68,22 @@ jobs:
 
           # [Eta-Fork] 唤醒模型改为应用内按需下载，不再随 APK 打包
 
+      # [Eta-Fork][LocalVision] 本地 OCR 引擎：PP-OCRv6 tiny 检测 + small 识别（二进制不入库，构建时下载）
+      - name: 下载 PP-OCRv6 依赖
+        run: |
+          set -euo pipefail
+          mkdir -p app/libs app/src/main/assets/packs
+          curl -fsSL --retry 3 -o app/libs/ppocr.aar \
+            https://github.com/iFleey/PPOCR-Android/releases/download/v2.0.0/ppocr-v2.0.0.aar
+          for pack in ppocr-v6-tiny-det ppocr-v6-small-rec; do
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/$pack.zip" \
+              "https://github.com/iFleey/PPOCR-Android/releases/download/models-1/$pack.zip"
+            mkdir -p "app/src/main/assets/packs/$pack"
+            unzip -qo "$RUNNER_TEMP/$pack.zip" -d "app/src/main/assets/packs/$pack"
+          done
+          ls -lh app/libs/ppocr.aar
+          du -sh app/src/main/assets/packs/*
+
       # [Eta-Fork] 在 run 页面顶部展示本次构建对应的改动说明
       - name: 记录本次改动
         run: |

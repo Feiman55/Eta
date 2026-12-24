@@ -83,14 +83,7 @@
 -dontwarn rikka.shizuku.**
 -dontwarn moe.shizuku.**
 
-# [Eta-Fork][LocalVision] ML Kit bundled 中文 OCR 的内部实现通过反射/注解装配。
-# R8 混淆/裁剪会重命名或移除这些类，导致识别时在框架内部对 null 调用 getClass()
-# 抛 NullPointerException（关闭混淆后恢复正常，已实测）。保留 OCR pipeline 相关类、
-# 注解与签名属性，禁止裁剪；-dontwarn 抑制可选平台的构建期告警。
--keep class com.google.mlkit.** { *; }
--keep class com.google.android.gms.internal.mlkit_vision_** { *; }
--keep class com.google.android.gms.mlkit.** { *; }
+# [Eta-Fork][LocalVision] PP-OCRv6 引擎的 JNI 绑定由 AAR 自带 consumer-rules.pro 精确保留，
+# 此处不重复保留整个包或添加 -dontwarn，避免阻断 R8 裁剪。
 -keepattributes Signature
 -keepattributes *Annotation*
--dontwarn com.google.mlkit.**
--dontwarn com.google.android.gms.internal.mlkit_vision_**

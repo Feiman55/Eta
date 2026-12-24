@@ -98,6 +98,8 @@ android {
 
     androidResources {
         localeFilters += listOf("en", "b+zh+Hans", "b+zh+Hant")
+        // PP-OCRv6 模型包需以原始 tflite 文件形式打包，避免压缩导致 AssetFileDescriptor 读取失败
+        noCompress += "tflite"
     }
 
     packaging {
@@ -192,8 +194,8 @@ dependencies {
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
 
-    // [Eta-Fork][LocalVision] 本地中文 OCR：bundled 模型随 AAR 打包，无联网、无权限、无 Play 服务依赖
-    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+    // [Eta-Fork][LocalVision] 本地中文 OCR：PP-OCRv6 tiny 检测 + small 识别，AAR 与模型由 CI 下载到 libs/assets（不入 git）
+    implementation(files("libs/ppocr.aar"))
 
     // DataStore：Provider / Model 结构化 JSON 与当前选中 ID 等键值
     implementation(libs.datastore.preferences)

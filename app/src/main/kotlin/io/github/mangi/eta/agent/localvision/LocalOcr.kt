@@ -4,17 +4,18 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.text.TextRecognition
-import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import io.github.mangi.eta.core.AndroidAgentLogger
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import me.fleey.ppocr.ocr.OcrEngine
+import me.fleey.ppocr.ocr.OcrImage
+import me.fleey.ppocr.ocr.OcrMode
+import me.fleey.ppocr.ocr.pack.PackKind
+import me.fleey.ppocr.ocr.pack.PackStore
 
-/** [Eta-Fork][LocalVision] 本地中文 OCR：ML Kit bundled 模型，纯设备端识别，不上传、不消耗图像 token。 */
+/** [Eta-Fork][LocalVision] 本地中文 OCR：PP-OCRv6 tiny 检测 + small 识别，纯设备端识别，不上传、不消耗图像 token。 */
 internal object LocalOcr {
     data class TextBox(
         val text: String,
@@ -28,8 +29,19 @@ internal object LocalOcr {
         val centerY: Int get() = (top + bottom) / 2
     }
 
-    private val recognizer by lazy {
-        TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+    private val engineMutex = Mutex()
+    private var engine: OcrEngine? = null
+
+    /** 引擎单例按进程复用，模型只加载一次；首次加载失败不缓存，下次识别可重试。 */
+    private suspend fun engine(context: Context): OcrEngine = engineMutex.withLock {
+        engine ?: run {
+            val packs = PackStore(context.applicationContext).list()
+            val detector = packs.firstOrNull { it.info.kind == PackKind.Detector }
+                ?: throw IllegalStateException("PP-OCRv6 检测模型包缺失")
+            val recognizer = packs.firstOrNull { it.info.kind == PackKind.Recognizer }
+                ?: throw IllegalStateException("PP-OCRv6 识别模型包缺失")
+            OcrEngine.create(detector, recognizer).also { engine = it }
+        }
     }
 
     /** 解码结果：降采样后的位图，以及它在缩回原图坐标系时所需的缩放因子。 */
@@ -40,8 +52,8 @@ internal object LocalOcr {
     )
 
     /**
-     * 从截图的 base64 data URL 解码 Bitmap；采样降尺寸以控制内存与识别耗时。
-     * 同时记录 source/decoded 比例，供识别后把 ML Kit 的框坐标缩放回原始截图像素坐标系——
+     * 从截图的 base64 data URL 解码软件 ARGB_8888 位图；采样降尺寸以控制内存与识别耗时。
+     * 同时记录 source/decoded 比例，供识别后把引擎框坐标缩放回原始截图像素坐标系——
      * 否则半分辨率坐标会被 fromScreenshot 当成全分辨率坐标，导致点击位置偏移一半。
      */
     private fun decodeScreenshot(reference: String, maxDimension: Int): DecodedBitmap? {
@@ -54,8 +66,19 @@ internal object LocalOcr {
         while (bounds.outWidth / sample > maxDimension || bounds.outHeight / sample > maxDimension) {
             sample *= 2
         }
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decodedBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+        // PP-OCR 引擎要求软件 ARGB_8888 位图；极少情况下系统返回硬件位图时复制一份。
+        val bitmap = if (decodedBitmap.isHardware) {
+            val software = decodedBitmap.copy(Bitmap.Config.ARGB_8888, false)
+            decodedBitmap.recycle()
+            software
+        } else {
+            decodedBitmap
+        }
         if (bitmap.width <= 0 || bitmap.height <= 0) {
             bitmap.recycle()
             return null
@@ -77,8 +100,6 @@ internal object LocalOcr {
     suspend fun recognize(
         context: Context,
         reference: String,
-        // [Eta-Fork][LocalVision] 诊断性测试后恢复 1600：全分辨率版单字无改善，说明瓶颈不在采样精度，
-        // 回到原值与置信度全放（CONFIDENCE_THRESHOLD=0）组合测试。抛弃模块时删本模块即可。
         maxDimension: Int = 1600,
     ): Result<List<TextBox>> = withContext(Dispatchers.Default) {
         runCatching {
@@ -86,53 +107,44 @@ internal object LocalOcr {
                 ?: throw IllegalArgumentException("截图引用无法解码为位图")
             val bitmap = decoded.bitmap
             try {
-                val image = InputImage.fromBitmap(bitmap, 0)
-                val result = suspendCancellableCoroutine { cont ->
-                    recognizer.process(image)
-                        .addOnSuccessListener { text ->
-                            if (!cont.isActive) return@addOnSuccessListener
-                            if (text == null) {
-                                cont.resumeWithException(
-                                    IllegalStateException("ML Kit 识别结果为空"),
-                                )
-                            } else {
-                                cont.resume(text)
-                            }
-                        }
-                        .addOnFailureListener { error ->
-                            if (cont.isActive) {
-                                cont.resumeWithException(error)
-                            }
-                        }
-                }
-                // ML Kit 的 getter 是 Java 平台类型（String!/List!/Float!），运行时可能返回 null。
-                // 每一层都做 null-safe，避免任意一层为空时在 Kotlin 侧触发 NullPointerException。
-                result.textBlocks.orEmpty().flatMap { block ->
-                    block.lines.orEmpty().flatMap { line ->
-                        line.elements.orEmpty().mapNotNull { element ->
-                            val box = element.boundingBox ?: return@mapNotNull null
-                            val rawText = element.text ?: return@mapNotNull null
-                            val text = rawText.trim()
-                            if (text.isEmpty()) return@mapNotNull null
-                            val confidence = runCatching { element.confidence }.getOrNull() ?: 0f
-                            // ML Kit 的框坐标相对降采样后的位图；乘回缩放因子还原到原始截图像素坐标系，
-                            // 与 observation.coordinateSpace 的 screenshot 尺寸基准保持一致。
-                            TextBox(
-                                text = text,
-                                left = (box.left * decoded.scaleX).toInt(),
-                                top = (box.top * decoded.scaleY).toInt(),
-                                right = (box.right * decoded.scaleX).toInt(),
-                                bottom = (box.bottom * decoded.scaleY).toInt(),
-                                confidence = confidence,
-                            )
-                        }
+                // Page 模式使用重叠切片检测小字，适合界面截图中的小号/细号文字。
+                val result = engine(context).recognize(OcrImage.Bitmap(bitmap), OcrMode.Page)
+                // corners 以 result.width/height 为坐标系；先归一到 decoded bitmap，
+                // 再乘 source/decoded 比例还原到原始截图像素坐标系，与 screenshot 基准一致。
+                val ratioX = decoded.scaleX * result.width.toFloat() / bitmap.width.toFloat()
+                val ratioY = decoded.scaleY * result.height.toFloat() / bitmap.height.toFloat()
+                result.lines.mapNotNull { line ->
+                    val text = line.text.trim()
+                    if (text.isEmpty()) return@mapNotNull null
+                    val corners = line.corners
+                    if (corners.size < 8) return@mapNotNull null
+                    var minX = Float.MAX_VALUE
+                    var minY = Float.MAX_VALUE
+                    var maxX = -Float.MAX_VALUE
+                    var maxY = -Float.MAX_VALUE
+                    var i = 0
+                    while (i < 8) {
+                        val x = corners[i]
+                        val y = corners[i + 1]
+                        if (x < minX) minX = x
+                        if (x > maxX) maxX = x
+                        if (y < minY) minY = y
+                        if (y > maxY) maxY = y
+                        i += 2
                     }
+                    TextBox(
+                        text = text,
+                        left = (minX * ratioX).toInt(),
+                        top = (minY * ratioY).toInt(),
+                        right = (maxX * ratioX).toInt(),
+                        bottom = (maxY * ratioY).toInt(),
+                        confidence = line.confidence,
+                    )
                 }
             } finally {
                 bitmap.recycle()
             }
         }.onFailure { throwable ->
-            // 打印完整堆栈，便于定位是 ML Kit 内部还是本模块哪一行为空导致 NPE。
             val topFrame = throwable.stackTrace.firstOrNull()?.toString() ?: "no-stack"
             AndroidAgentLogger.error(
                 "LocalVision action=ocr outcome=failed type=${throwable.javaClass.simpleName} " +
