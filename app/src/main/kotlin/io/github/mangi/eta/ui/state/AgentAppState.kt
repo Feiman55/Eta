@@ -201,6 +201,7 @@ internal class AgentAppState(
         }
 
     init {
+        active = this
         refreshConversationSummaries()
         observeRuntimeSelection()
         observeDefaultReasoningPreferences()
@@ -3166,7 +3167,44 @@ internal class AgentAppState(
         }
     }
 
-    private companion object {
+    /** [Eta-Fork][LocalVision] 把本地 OCR 读屏文本追加到当前会话，完全不触碰 history / journal。 */
+    private fun applyScreenReadNotice(text: String) {
+        val content = text.trim()
+        if (content.isBlank()) return
+        val conversationId = selectedConversationId ?: newConversationId().also { newId ->
+            selectedConversationId = newId
+            conversationsById = conversationsById + (newId to homeState)
+            val assignedProjectId = draftProjectId
+            if (assignedProjectId != null && assignedProjectId in projects) {
+                conversationProjectIds = conversationProjectIds + (newId to assignedProjectId)
+                draftProjectId = null
+            }
+        }
+        val base = conversationsById[conversationId] ?: homeState
+        val notice = SystemNoticeMessageUi(
+            id = "screen-read-${UUID.randomUUID()}",
+            code = SystemNoticeCode.ScreenRead,
+            detail = content,
+        )
+        updateConversation(conversationId, base.copy(messages = base.messages + notice))
+        conversationPaneState = conversationPaneState.copy(selectedConversationId = conversationId)
+        refreshConversationSummaries()
+        persistConversations()
+    }
+
+    companion object {
+        @Volatile
+        private var active: AgentAppState? = null
+
+        /** [Eta-Fork][LocalVision] 进程内入口：true 表示已追加到 UI 状态并触发持久化。 */
+        fun appendScreenReadNotice(text: String): Boolean {
+            val state = active ?: return false
+            state.scope.launch(Dispatchers.Main.immediate) {
+                state.applyScreenReadNotice(text)
+            }
+            return true
+        }
+
         const val MAX_TITLE_CHARS = 24
         const val LEGACY_STOPPED_ERROR = "已停止"
         const val SYNTHETIC_STATUS_STOPPED = "eta_status:stopped"

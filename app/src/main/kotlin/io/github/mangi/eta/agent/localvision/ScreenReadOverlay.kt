@@ -20,6 +20,9 @@ import kotlin.math.roundToInt
  * OCR 取帧发生在浮窗创建之前，因此浮窗不会进入识别输入；若系统未授予悬浮窗权限，
  * 显示失败静默降级，朗读仍照常进行。
  * FLAG_KEEP_SCREEN_ON 保证朗读期间不息屏，hide() 后由系统自动释放，不残留 WakeLock。
+ *
+ * 交互分工：「读屏」标签是唯一拖动手柄，暂停/停止是独立可点按钮，互不拦截触摸事件；
+ * 透明度做在根视图而非 WindowManager.LayoutParams 上，避免部分系统对半透明窗口丢失触摸。
  */
 internal class ScreenReadOverlay(
     private val context: Context,
@@ -30,52 +33,53 @@ internal class ScreenReadOverlay(
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var rootView: View? = null
     private var params: WindowManager.LayoutParams? = null
-    private var paused = false
     private var showing = false
 
     fun show() {
         if (showing) return
         val density = context.resources.displayMetrics.density
-        val pad = (5 * density).toInt()
+        val pad = (6 * density).toInt()
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(pad, (2 * density).toInt(), pad, (2 * density).toInt())
+            alpha = 0.3f
+            setPadding(pad, (4 * density).toInt(), pad, (4 * density).toInt())
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 12 * density
-                setColor(Color.argb(225, 28, 28, 32))
+                cornerRadius = 14 * density
+                setColor(Color.argb(235, 28, 28, 32))
             }
         }
         val label = TextView(context).apply {
             text = "读屏"
-            textSize = 10f
+            textSize = 13f
             setTextColor(Color.WHITE)
-            setPadding((5 * density).toInt(), 0, (5 * density).toInt(), 0)
+            setPadding((9 * density).toInt(), (5 * density).toInt(), (9 * density).toInt(), (5 * density).toInt())
         }
+        var paused = false
         val toggle = TextView(context).apply {
             text = "暂停"
-            textSize = 10f
+            textSize = 13f
             setTextColor(Color.WHITE)
-            setPadding((5 * density).toInt(), (3 * density).toInt(), (5 * density).toInt(), (3 * density).toInt())
+            minWidth = (48 * density).roundToInt()
+            minimumHeight = (30 * density).roundToInt()
+            gravity = Gravity.CENTER
+            setPadding((8 * density).toInt(), (5 * density).toInt(), (8 * density).toInt(), (5 * density).toInt())
             isClickable = true
             setOnClickListener {
-                if (paused) {
-                    paused = false
-                    text = "暂停"
-                    onResume()
-                } else {
-                    paused = true
-                    text = "继续"
-                    onPause()
-                }
+                paused = !paused
+                text = if (paused) "继续" else "暂停"
+                if (paused) onPause() else onResume()
             }
         }
         val stop = TextView(context).apply {
             text = "停止"
-            textSize = 10f
+            textSize = 13f
             setTextColor(Color.WHITE)
-            setPadding((5 * density).toInt(), (3 * density).toInt(), (5 * density).toInt(), (3 * density).toInt())
+            minWidth = (48 * density).roundToInt()
+            minimumHeight = (30 * density).roundToInt()
+            gravity = Gravity.CENTER
+            setPadding((8 * density).toInt(), (5 * density).toInt(), (8 * density).toInt(), (5 * density).toInt())
             isClickable = true
             setOnClickListener { onStop() }
         }
@@ -99,12 +103,11 @@ internal class ScreenReadOverlay(
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             val screenWidth = context.resources.displayMetrics.widthPixels
-            x = (screenWidth * 0.78f).toInt()
+            x = (screenWidth * 0.72f).toInt()
             y = (96 * density).roundToInt()
-            alpha = 0.3f
             windowAnimations = 0
         }
-        container.attachDrag(lp, listOf(toggle, stop))
+        label.attachDrag(lp, container)
 
         try {
             windowManager.addView(container, lp)
@@ -119,17 +122,13 @@ internal class ScreenReadOverlay(
     fun hide() {
         if (!showing) return
         showing = false
-        paused = false
         runCatching { rootView?.let(windowManager::removeViewImmediate) }
         rootView = null
         params = null
     }
 
-    /**
-     * 整个浮窗都可作为拖动手柄；触摸点落在按钮上时放行点击，
-     * 拖动时更新根视图布局（更新子 View 会导致 updateViewLayout 失效）。
-     */
-    private fun View.attachDrag(lp: WindowManager.LayoutParams, buttons: List<View>) {
+    /** 只绑在「读屏」手柄上；拖动时更新根视图布局，按钮完全不参与触摸拦截。 */
+    private fun View.attachDrag(lp: WindowManager.LayoutParams, root: View) {
         var downX = 0f
         var downY = 0f
         var startX = 0
@@ -139,9 +138,6 @@ internal class ScreenReadOverlay(
         setOnTouchListener { _, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    if (buttons.any { it.containsScreenPoint(event.rawX, event.rawY) }) {
-                        return@setOnTouchListener false
-                    }
                     downX = event.rawX
                     downY = event.rawY
                     startX = lp.x
@@ -156,7 +152,7 @@ internal class ScreenReadOverlay(
                     if (dragging) {
                         lp.x = startX + dx.roundToInt()
                         lp.y = (startY + dy.roundToInt()).coerceAtLeast(0)
-                        runCatching { windowManager.updateViewLayout(this, lp) }
+                        runCatching { windowManager.updateViewLayout(root, lp) }
                     }
                     true
                 }
@@ -164,12 +160,5 @@ internal class ScreenReadOverlay(
                 else -> false
             }
         }
-    }
-
-    private fun View.containsScreenPoint(x: Float, y: Float): Boolean {
-        val location = IntArray(2)
-        getLocationOnScreen(location)
-        return x >= location[0] && x <= location[0] + width &&
-            y >= location[1] && y <= location[1] + height
     }
 }

@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 
 /**
- * [Eta-Fork][LocalVision] 读屏专用分块 TTS：按块边界暂停/继续，沿用 Eta 的 TTS 设置，音量随通知音量。
+ * [Eta-Fork][LocalVision] 读屏专用分块 TTS：按块边界暂停/继续，沿用 Eta 的 TTS 设置，音量随系统铃声音量。
  *
  * 刻意不申请/不监听音频焦点：消息提示音等短通知到来时不会打断朗读、也不会丢掉后续队列。
  * 未配置 TTS（TtsProvider.NONE 或凭据不全）时静默不读，文字已由 [ScreenReadStore] 落库。
@@ -97,8 +97,8 @@ internal class ScreenReadPlayback(
         chunk: String,
     ) {
         val player = SpeechPcmOutput(
-            audioUsage = AudioAttributes.USAGE_NOTIFICATION,
-            audioStreamType = AudioManager.STREAM_NOTIFICATION,
+            audioUsage = AudioAttributes.USAGE_NOTIFICATION_RINGTONE,
+            audioStreamType = AudioManager.STREAM_RING,
         )
         output = player
         try {

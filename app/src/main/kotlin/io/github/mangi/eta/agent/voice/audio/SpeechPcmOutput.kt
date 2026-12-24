@@ -16,7 +16,7 @@ internal class SpeechPcmOutput(
     private var track: AudioTrack? = AudioTrack.Builder()
         .setAudioAttributes(AudioAttributes.Builder()
             .setUsage(audioUsage)
-            // 通知/铃声通道用 SONIFICATION，避免 CONTENT_TYPE_SPEECH 被系统映射回媒体音量。
+            // 铃声通道用 SONIFICATION，避免 CONTENT_TYPE_SPEECH 被系统映射回媒体音量。
             .setContentType(
                 if (audioStreamType == AudioManager.STREAM_MUSIC) {
                     AudioAttributes.CONTENT_TYPE_SPEECH
@@ -24,7 +24,6 @@ internal class SpeechPcmOutput(
                     AudioAttributes.CONTENT_TYPE_SONIFICATION
                 }
             )
-            .setLegacyStreamType(audioStreamType)
             .build())
         .setAudioFormat(AudioFormat.Builder().setSampleRate(SAMPLE_RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())

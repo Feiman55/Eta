@@ -4,18 +4,18 @@ import android.content.Context
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.data.db.ConversationMessageEntity
 import io.github.mangi.eta.data.db.EtaDatabase
+import io.github.mangi.eta.ui.state.AgentAppState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /**
- * [Eta-Fork][LocalVision] 把本地 OCR 读屏文本以系统提示类消息落到当前会话，
- * 方便退后台再回前台刷新对话框时回看、复制。
+ * [Eta-Fork][LocalVision] 把本地 OCR 读屏文本落到当前会话，方便回看、复制。
  *
- * 使用 conversation_messages 的 system_notice 类型（content=screen_read，
- * 原文保存在 resultSummary），由 [io.github.mangi.eta.ui.state.AgentConversationStore]
- * 正常加载与保存，因此既不会被保存流程当作多余后缀清理掉，也不进入 history / journal，
- * 模型上下文完全不变，零 token、不经过大模型。
+ * 首选 [AgentAppState.appendScreenReadNotice]：与 Eta 新建对话/落库同一条状态链，
+ * 既立刻出现在界面上，也由会话存储正常持久化；消息为 system_notice(screen_read)，
+ * 不进入 history / journal，模型上下文完全不变，零 token、不经过大模型。
+ * 仅当 UI 状态尚未创建时才退回直接写库，避免完全丢记录。
  */
 internal object ScreenReadStore {
     private const val TYPE_SYSTEM_NOTICE = "system_notice"
@@ -24,6 +24,10 @@ internal object ScreenReadStore {
     suspend fun append(context: Context, text: String): Boolean = withContext(Dispatchers.IO) {
         val content = text.trim()
         if (content.isBlank()) return@withContext false
+        if (AgentAppState.appendScreenReadNotice(content)) {
+            AndroidAgentLogger.info("LocalVision screen read recorded via app state: chars=${content.length}")
+            return@withContext true
+        }
         val dao = EtaDatabase.get(context.applicationContext).conversationDao()
         val conversationId = dao.state()?.selectedConversationId
             ?: dao.conversations().firstOrNull()?.id
@@ -42,7 +46,7 @@ internal object ScreenReadStore {
             renderMarkdown = false,
         )
         dao.insertMessages(listOf(row))
-        AndroidAgentLogger.info("LocalVision screen read recorded: chars=${content.length} conversation=$conversationId")
+        AndroidAgentLogger.info("LocalVision screen read recorded via dao: chars=${content.length} conversation=$conversationId")
         true
     }
 }
