@@ -14,8 +14,10 @@ import kotlinx.coroutines.withContext
 /**
  * [Eta-Fork][LocalVision] 本地读屏 / 记录屏幕文字总调度，零模型轮次、零 token。
  *
- * 关键时序：先收起语音监听胶囊 → 再取帧 OCR → 最后才创建读屏浮窗；
- * 取帧时同时把自身包名加入 screenshotExcludedPackages，双保险保证浮窗不进入 OCR 输入。
+ * 关键时序：先等语音监听胶囊彻底 detach → 再取帧 OCR → 最后才创建读屏浮窗。
+ * 取帧时刻画面上不存在任何 Eta 浮窗，因此不传 screenshotExcludedPackages：
+ * 传自身包名会触发 ScreenshotWindowPolicy.BLOCK_UNKNOWN 并禁止 root screencap 回退，
+ * 反而使截图直接失败。
  */
 internal object ScreenReadController {
     enum class Mode { READ_ALOUD, RECORD_ONLY }
@@ -47,10 +49,7 @@ internal object ScreenReadController {
 
         fun run(mode: Mode, onFinish: () -> Unit) {
             job = scope.launch(Dispatchers.IO) {
-                val device = RootShellDeviceController(
-                    logger = AndroidAgentLogger,
-                    screenshotExcludedPackages = { setOf(context.packageName) },
-                )
+                val device = RootShellDeviceController(logger = AndroidAgentLogger)
                 try {
                     val observation = device.observe(
                         includeScreenshot = true,
@@ -61,7 +60,10 @@ internal object ScreenReadController {
                     )
                     val reference = observation.image?.reference
                     if (reference.isNullOrBlank()) {
-                        AndroidAgentLogger.warn("LocalVision screen read: screenshot unavailable")
+                        AndroidAgentLogger.warn(
+                            "LocalVision screen read: screenshot unavailable " +
+                                "observation=${observation.content.take(120)}"
+                        )
                         return@launch
                     }
                     val boxes = LocalOcr.recognize(context, reference).getOrElse { error ->
@@ -70,10 +72,14 @@ internal object ScreenReadController {
                     }
                     val text = ScreenReadText.organize(boxes)
                     if (text.isBlank()) {
-                        AndroidAgentLogger.info("LocalVision screen read: no text recognized")
+                        AndroidAgentLogger.info("LocalVision screen read: no text recognized boxes=${boxes.size}")
                         return@launch
                     }
-                    ScreenReadStore.append(context, text)
+                    val recorded = ScreenReadStore.append(context, text)
+                    AndroidAgentLogger.info(
+                        "LocalVision screen read: mode=$mode boxes=${boxes.size} " +
+                            "chars=${text.length} recorded=$recorded"
+                    )
                     if (mode == Mode.RECORD_ONLY || stopped) return@launch
 
                     withContext(Dispatchers.Main) {

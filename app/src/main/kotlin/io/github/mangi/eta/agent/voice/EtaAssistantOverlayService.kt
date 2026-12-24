@@ -940,7 +940,18 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     }
 
     private fun dismissAndStop(afterDismiss: (() -> Unit)? = null) {
-        if (dismissalJob?.isActive == true) return
+        if (dismissalJob?.isActive == true) {
+            // [Eta-Fork][LocalVision] 收起流程已在进行时不能丢掉读屏启动回调。
+            if (afterDismiss != null) {
+                val pendingView = detachingWindowView ?: windowView
+                if (pendingView == null || !pendingView.isAttachedToWindow) {
+                    mainHandler.post(afterDismiss)
+                } else {
+                    windowDetachCallbacks.add { afterDismiss() }
+                }
+            }
+            return
+        }
         // [Eta-Fork] 浮层关闭即结束连续对话，下次唤醒仍是全新会话
         continuousDialogue = false
         continuousEmptyRounds = 0
