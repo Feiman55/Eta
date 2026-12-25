@@ -139,7 +139,7 @@ internal object Prefs {
         runCatching { localAgent?.getString(key, null) }.getOrNull()
 
     fun putLocalAgentString(key: String, value: String): Boolean =
-        runCatching { localAgent?.edit()?.putString(key, value)?.commit() }.getOrDefault(false)
+        runCatching { localAgent?.edit()?.putString(key, value)?.commit() == true }.getOrDefault(false)
 
     fun defaultReasoningEffort(
         preferences: SharedPreferences? = localAgent ?: remote,
