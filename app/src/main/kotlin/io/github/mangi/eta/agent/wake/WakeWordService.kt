@@ -44,8 +44,6 @@ class WakeWordService : android.app.Service() {
     private var loopJob: Job? = null
     private var engine: KwsEngine? = null
     private var audio: WakeWordAudio? = null
-    /** 本次引擎实际加载的唤醒词，命中后按同一份配置反查档位，避免跨进程配置缓存不一致。 */
-    private var activeKeywords: List<WakeWordKeywords.Keyword> = emptyList()
     private var overlayReceiver: BroadcastReceiver? = null
 
     // [Eta-Fork] 语音唤醒确认音：仅语音唤醒路径播放，SoundPool 预加载保证命中后毫秒级出声
@@ -110,10 +108,6 @@ class WakeWordService : android.app.Service() {
     private fun startLoop() {
         loopJob = scope.launch {
             AndroidAgentLogger.info("WakeWord: starting engine")
-            activeKeywords = WakeWordKeywords.filterSupported(
-                KwsModelManager.dir(this@WakeWordService),
-                WakeWordSettings.keywords(this@WakeWordService),
-            )
             val kws = KwsEngine(this@WakeWordService)
             if (!kws.start()) {
                 AndroidAgentLogger.error("WakeWord: engine start failed, stop service")
@@ -161,7 +155,9 @@ class WakeWordService : android.app.Service() {
 
                     val keyword = kws.accept(rec.toFloatArray(n))
                     if (keyword != null) {
-                        AndroidAgentLogger.info("WakeWord: hit '$keyword'")
+                        AndroidAgentLogger.info(
+                            "WakeWord: hit '${keyword.text}' profile=${keyword.profile.wireValue}",
+                        )
                         onWakeWord(keyword)
                     }
                 }
@@ -179,13 +175,10 @@ class WakeWordService : android.app.Service() {
      * 桥让应用获得可见 Activity，浮层才能合法启动 microphone 前台服务；
      * 桥自身延迟 1 秒结束，确保前台服务已建立。
      */
-    private fun onWakeWord(keyword: String) {
+    private fun onWakeWord(keyword: WakeWordKeywords.Keyword) {
         paused = true
-        // [Eta-Fork] 命中词决定本次唤醒会话的工具档位（不影响聊天页档位设置）
-        WakeWordProfileState.setForHandoff(
-            this,
-            WakeWordKeywords.profileForTokens(activeKeywords, keyword),
-        )
+        // [Eta-Fork] 命中词自带档位，直接写入 :voice -> 主进程的一次性交接文件
+        WakeWordProfileState.setForHandoff(this, keyword.profile)
 
         // [Eta-Fork] 播放唤醒确认音：仅在语音唤醒命中时执行；
         // 快捷开关与长按电源键不经过 WakeWordService，因此不会发声。

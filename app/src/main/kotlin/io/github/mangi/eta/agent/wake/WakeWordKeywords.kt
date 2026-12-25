@@ -25,7 +25,7 @@ internal object WakeWordKeywords {
     const val MAX_KEYWORDS = 4
 
     /**
-     * [Eta-Fork] 预置唤醒词：两瓦力全能、两伊娃纯聊，正好用满 4 词上限。
+     * [Eta-Fork] 预置唤醒词：两瓦力全能、两小爱纯聊，正好用满 4 词上限。
      *
      * 「瓦力 / 挖李 / 蛙里」拼音完全相同（w ǎ l ì），在模型层面是同一个唤醒词，
      * 配置多条不会提高识别率，因此合并为一条展示。
@@ -33,8 +33,8 @@ internal object WakeWordKeywords {
     val PRESETS: List<Keyword> = listOf(
         Keyword(text = "你好瓦力", tokens = "n ǐ h ǎo w ǎ l ì", profile = AgentToolProfile.ALL),
         Keyword(text = "瓦力（挖李/蛙里等同音）", tokens = "w ǎ l ì", profile = AgentToolProfile.ALL),
-        Keyword(text = "你好伊娃", tokens = "n ǐ h ǎo y ī w á", profile = AgentToolProfile.PURE_CHAT),
-        Keyword(text = "伊娃", tokens = "y ī w á", profile = AgentToolProfile.PURE_CHAT),
+        Keyword(text = "你好小爱", tokens = "n ǐ h ǎo x iǎo ài", profile = AgentToolProfile.PURE_CHAT),
+        Keyword(text = "小爱", tokens = "x iǎo ài", profile = AgentToolProfile.PURE_CHAT),
     )
 
     /** 命中返回的拼音 token 串反查档位；容忍空白差异，未知词默认全能。 */

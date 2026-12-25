@@ -10,7 +10,7 @@ import java.io.InputStreamReader
  *
  * 内置 CJK 常用汉字首选带声调拼音表（res/raw/wake_pinyin_table.txt，约 72KB，零第三方依赖），
  * 再把带调音节拆成「声母 + 带调韵母」，与 wenetspeech KWS tokens.txt 的建模单元一致，
- * 例如「你好伊娃」→ `n ǐ h ǎo y ī w á`。多音字可用设置页的手动拼音微调纠正。
+ * 例如「你好小爱」→ `n ǐ h ǎo x iǎo ài`。多音字可用设置页的手动拼音微调纠正。
  */
 internal object WakeWordPinyin {
 

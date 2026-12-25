@@ -38,12 +38,13 @@ internal object WakeWordSettings {
 
     /**
      * 当前启用的唤醒词，每行 `展示文本|拼音token串|档位`。
-     * 第三列省略时按全能兼容旧配置；未配置过时返回预置列表。
+     * 以共享文件为唯一真相源；文件不存在时直接返回预置四词，
+     * 避免旧版 SharedPreferences 中两列无档位的配置让所有唤醒词都退化成全能。
      */
     fun keywords(context: Context): List<WakeWordKeywords.Keyword> {
         val raw = runCatching {
             val file = keywordsFile(context)
-            if (file.exists()) file.readText() else sp(context).getString(KEY_KEYWORDS, null)
+            if (file.exists()) file.readText() else null
         }.getOrNull()
         if (raw.isNullOrBlank()) return WakeWordKeywords.PRESETS
         val parsed = raw.lineSequence()

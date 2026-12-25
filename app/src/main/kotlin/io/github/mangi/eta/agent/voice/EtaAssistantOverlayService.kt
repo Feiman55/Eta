@@ -268,6 +268,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
 
     override fun onDestroy() {
         wakeToolProfile = AgentToolProfile.ALL
+        io.github.mangi.eta.agent.wake.WakeWordProfileState.clearHandoff(applicationContext)
         entryGeneration++
         entryShownUptimeMs = 0L
         EtaAssistantScreenContexts.release(entryScreenContext?.id)
@@ -967,6 +968,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         }
         // [Eta-Fork] 浮层关闭即结束连续对话，下次唤醒仍是全新会话
         wakeToolProfile = AgentToolProfile.ALL
+        io.github.mangi.eta.agent.wake.WakeWordProfileState.clearHandoff(applicationContext)
         continuousDialogue = false
         continuousEmptyRounds = 0
         entryGeneration++

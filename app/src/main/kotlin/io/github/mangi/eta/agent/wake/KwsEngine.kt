@@ -19,6 +19,8 @@ internal class KwsEngine(private val context: Context) {
 
     private var spotter: KeywordSpotter? = null
     private var stream: OnlineStream? = null
+    /** 本次引擎实际加载的唤醒词（含档位），命中时直接返回对应条目，避免字符串反查失配。 */
+    private var activeKeywords: List<WakeWordKeywords.Keyword> = emptyList()
 
     /** 加载模型并创建流；失败返回 false（不会让进程崩溃）。 */
     fun start(): Boolean {
@@ -43,6 +45,7 @@ internal class KwsEngine(private val context: Context) {
 
         val keywordsFile = File(dir, "keywords.txt")
         keywordsFile.writeText(WakeWordKeywords.keywordsFileContent(supported))
+        activeKeywords = supported
 
         return try {
             val config = KeywordSpotterConfig(
@@ -77,8 +80,8 @@ internal class KwsEngine(private val context: Context) {
         }
     }
 
-    /** 送入一帧 16kHz 采样，命中唤醒词时返回关键词文本，否则返回 null。 */
-    fun accept(samples: FloatArray): String? {
+    /** 送入一帧 16kHz 采样，命中唤醒词时返回对应的 [WakeWordKeywords.Keyword]（含档位），否则返回 null。 */
+    fun accept(samples: FloatArray): WakeWordKeywords.Keyword? {
         val engine = spotter ?: return null
         val s = stream ?: return null
         return try {
@@ -88,7 +91,8 @@ internal class KwsEngine(private val context: Context) {
                 val result = engine.getResult(s)
                 if (result.keyword.isNotEmpty()) {
                     engine.reset(s)
-                    return result.keyword
+                    val normalized = normalize(result.keyword)
+                    return activeKeywords.firstOrNull { normalize(it.tokens) == normalized }
                 }
             }
             null
@@ -98,11 +102,15 @@ internal class KwsEngine(private val context: Context) {
         }
     }
 
+    private fun normalize(tokens: String): String =
+        tokens.trim().split(Regex("\\s+")).joinToString(" ")
+
     fun release() {
         runCatching { stream?.release() }
         runCatching { spotter?.release() }
         stream = null
         spotter = null
+        activeKeywords = emptyList()
     }
 
     companion object {

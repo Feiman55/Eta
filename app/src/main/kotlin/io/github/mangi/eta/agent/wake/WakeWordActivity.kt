@@ -414,6 +414,9 @@ class WakeWordActivity : Activity() {
         val density = resources.displayMetrics.density
         fun dp(v: Int) = (v * density).toInt()
         keywordsList.removeAllViews()
+        val vocab = if (KwsModelManager.isInstalled(this)) {
+            WakeWordKeywords.loadVocabulary(KwsModelManager.dir(this))
+        } else emptySet()
         WakeWordSettings.keywords(this).forEachIndexed { index, keyword ->
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -425,8 +428,11 @@ class WakeWordActivity : Activity() {
             } else {
                 getString(R.string.wake_word_profile_all)
             }
+            val unsupportedMark = if (vocab.isNotEmpty() && !WakeWordKeywords.isSupported(vocab, keyword)) {
+                "（词表不支持）"
+            } else ""
             row.addView(TextView(this).apply {
-                text = "$mode · ${keyword.text}  ←  ${keyword.tokens}"
+                text = "$mode · ${keyword.text}  ←  ${keyword.tokens}$unsupportedMark"
                 textSize = 13f
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })

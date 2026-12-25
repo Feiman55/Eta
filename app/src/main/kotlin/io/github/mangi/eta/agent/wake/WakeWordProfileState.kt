@@ -27,11 +27,16 @@ internal object WakeWordProfileState {
         }
     }
 
-    /** 主进程浮层启动时取走一次性交接档位；超过时效视为无效，避免影响其他入口。 */
+    /**
+     * 主进程浮层启动时读取 :voice 写入的交接档位；超过时效视为无效，避免影响其他入口。
+     * 不在读取时删除：同一次唤醒可能被系统多次 ACTION_SHOW，重复读取可保证档位不被重置为全能；
+     * 由浮层关闭或恢复监听时统一清理。
+     */
     fun takeHandoff(context: Context): AgentToolProfile {
-        val file = handoffFile(context)
-        val raw = runCatching { if (file.exists()) file.readText().trim() else "" }.getOrDefault("")
-        runCatching { file.delete() }
+        val raw = runCatching {
+            val file = handoffFile(context)
+            if (file.exists()) file.readText().trim() else ""
+        }.getOrDefault("")
         val parts = raw.split('|')
         if (parts.size != 2) return AgentToolProfile.ALL
         val writtenAt = parts[0].toLongOrNull() ?: return AgentToolProfile.ALL
