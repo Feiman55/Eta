@@ -72,30 +72,44 @@ internal object ScreenReadText {
     }
 
     /**
-     * 把整理好的文本按行与句末标点切成短块，保证暂停/继续的粒度足够细，
-     * 不会一句没读完就不得不在「继续」时重读整屏。
+     * 把整理好的文本最多切成 2 块供语音读屏流式合成，避免逐行切块导致每句都重新请求云端 TTS、
+     * 出现明显断续；同时保留一个断点，使暂停后「继续」能从下一块开始。
+     *
+     * 行间用空格连接（不再把每个 \n 当硬边界），切点优先落在中点附近的句末标点或空格处。
      */
     fun readableChunks(text: String): List<String> {
-        val maxChars = 60
-        val result = mutableListOf<String>()
-        for (line in text.split('\n').map { it.trim() }.filter { it.isNotBlank() }) {
-            val sentences = line.split(SentenceBreak)
-            var buffer = ""
-            for (sentence in sentences) {
-                val piece = sentence.trim()
-                if (piece.isEmpty()) continue
-                if (buffer.isNotEmpty() && buffer.length + piece.length > maxChars) {
-                    result += buffer
-                    buffer = ""
-                }
-                buffer += piece
+        val flat = text.split('\n').map { it.trim() }.filter { it.isNotBlank() }.joinToString(" ")
+        if (flat.isBlank()) return emptyList()
+        if (flat.length < 40) return listOf(flat)
+
+        val target = flat.length / 2
+        val lower = (target * 0.65).toInt()
+        val upper = (target * 1.35).toInt().coerceAtMost(flat.length - 1)
+        var cut = -1
+        for (index in target until upper) {
+            if (flat[index] in "。！？!?；;") {
+                cut = index + 1
+                break
             }
-            if (buffer.isNotBlank()) result += buffer
         }
-        return result
+        if (cut < 0) {
+            for (index in target - 1 downTo lower) {
+                if (flat[index] in "。！？!?；;") {
+                    cut = index + 1
+                    break
+                }
+            }
+        }
+        if (cut < 0) {
+            cut = (lower until upper).lastOrNull { flat[it] == ' ' } ?: target
+        }
+        while (cut > 0 && (Character.isLowSurrogate(flat[cut]) || Character.isHighSurrogate(flat[cut]))) cut--
+
+        val first = flat.substring(0, cut).trim()
+        val second = flat.substring(cut).trim()
+        return listOfNotNull(first.takeIf(String::isNotBlank), second.takeIf(String::isNotBlank))
     }
 
     private val Whitespace = Regex("\\s+")
     private val MultipleSpaces = Regex(" {2,}")
-    private val SentenceBreak = Regex("(?<=[。！？!?；;：:])")
 }
