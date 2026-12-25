@@ -1157,6 +1157,10 @@
   <string name="chat_reasoning_effort">Reasoning effort: %1$s</string>
   <string name="status_unsupported">Unsupported</string>
   <string name="attachment_image">Image</string>
+  <string name="tool_profile_section_title">Mode</string>
+  <string name="tool_profile_all_label">Full</string>
+  <string name="tool_profile_pure_chat_label">Pure chat</string>
+  <string name="tool_profile_pure_chat_chip">Pure chat</string>
   <string name="attachment_file">File</string>
   <string name="attachment_folder">Folder</string>
   <string name="attachment_enter_path">Enter path</string>

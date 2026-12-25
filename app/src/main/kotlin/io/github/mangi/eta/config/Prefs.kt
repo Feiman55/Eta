@@ -51,6 +51,8 @@ internal object Prefs {
         const val AGENT_KEEP_SCREEN_ON_ENABLED = "agent_keep_screen_on_enabled"
         const val AGENT_RUNTIME_CONFIG_JSON = "agent_runtime_config_json"
         const val AGENT_DISABLED_TOOLS_JSON = "agent_disabled_tools_json"
+        const val AGENT_CONVERSATION_TOOL_PROFILES_JSON = "agent_conversation_tool_profiles_json"
+        const val AGENT_DEFAULT_TOOL_PROFILE = "agent_default_tool_profile"
 
         /** 全部布尔开关及其默认值。 */
         val BOOLEAN_DEFAULTS: Map<String, Boolean> = mapOf(
@@ -132,6 +134,12 @@ internal object Prefs {
     fun getString(key: String): String {
         return remote?.getString(key, "") ?: ""
     }
+
+    fun getLocalAgentString(key: String): String? =
+        runCatching { localAgent?.getString(key, null) }.getOrNull()
+
+    fun putLocalAgentString(key: String, value: String): Boolean =
+        runCatching { localAgent?.edit()?.putString(key, value)?.commit() }.getOrDefault(false)
 
     fun defaultReasoningEffort(
         preferences: SharedPreferences? = localAgent ?: remote,

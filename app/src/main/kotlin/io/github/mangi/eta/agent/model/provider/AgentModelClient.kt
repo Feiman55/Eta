@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.model.provider
 
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.model.AgentToolProfile
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.agent.device.AgentDeviceProfile
@@ -139,6 +140,7 @@ internal object AgentModelClient {
         onEvent: (AgentEvent) -> Unit = {}
     ): ModelResponse.Text {
         config.validate()
+        val activeProfile = AgentToolProfile.fromWireValue(config.toolProfile)
         val initialCapabilities = capabilitiesProvider()
         fun toolsFor(capabilities: AgentToolCapabilities): List<AgentToolDefinition> {
             if (rewriteReply) return emptyList()
@@ -160,7 +162,7 @@ internal object AgentModelClient {
                 tools.put(additionalTools.opt(index))
             }
             val filtered = toolFilter?.invoke(tools) ?: tools
-            return AgentToolDefinition.fromJsonArray(filtered)
+            return AgentToolDefinition.fromJsonArray(activeProfile.filterTools(filtered))
         }
         val tools = toolsFor(initialCapabilities)
         val initialVisibleToolNames = if (rewriteReply) emptySet() else tools.mapTo(mutableSetOf()) { it.name }
@@ -178,10 +180,56 @@ internal object AgentModelClient {
         )
         val messages = buildList {
             addAll(initialSystemMessages)
+            val allowedToolNames = tools.mapTo(mutableSetOf()) { it.name }
+            val retainedToolCallIds = mutableSetOf<String>()
             history.forEach { item ->
-                runCatching { AgentConversationCodec.toAgentMessage(item) }
-                    .getOrNull()
-                    ?.let(::add)
+                if (activeProfile != AgentToolProfile.PURE_CHAT) {
+                    runCatching { AgentConversationCodec.toAgentMessage(item) }
+                        .getOrNull()
+                        ?.let(::add)
+                    return@forEach
+                }
+                // 纯聊档位下裁掉本轮不可用工具的旧调用轨迹，避免把上一档位的工具能力
+                // 泄露进上下文，也避免严格 provider 因历史 tool_use 与当前 tools 不匹配报 400。
+                when (item.role.trim()) {
+                    "assistant" -> {
+                        val kept = runCatching {
+                            val calls = JSONArray(item.toolCallsJson)
+                            JSONArray().also { out ->
+                                for (index in 0 until calls.length()) {
+                                    val call = calls.optJSONObject(index) ?: continue
+                                    val callName = call.optJSONObject("function")?.optString("name")
+                                        ?.trim().orEmpty()
+                                        .ifBlank { call.optString("name").orEmpty().trim() }
+                                    if (callName !in allowedToolNames) continue
+                                    out.put(call)
+                                    call.optString("id").orEmpty().takeIf { it.isNotBlank() }
+                                        ?.let(retainedToolCallIds::add)
+                                }
+                            }
+                        }.getOrDefault(JSONArray())
+                        val normalized = if (kept.length() == 0) "" else kept.toString()
+                        val filteredItem = if (normalized == item.toolCallsJson) {
+                            item
+                        } else {
+                            item.copy(toolCallsJson = normalized)
+                        }
+                        runCatching { AgentConversationCodec.toAgentMessage(filteredItem) }
+                            .getOrNull()
+                            ?.let(::add)
+                    }
+                    "tool" -> {
+                        if (item.toolCallId.isNotBlank() && item.toolCallId !in retainedToolCallIds) {
+                            return@forEach
+                        }
+                        runCatching { AgentConversationCodec.toAgentMessage(item) }
+                            .getOrNull()
+                            ?.let(::add)
+                    }
+                    else -> runCatching { AgentConversationCodec.toAgentMessage(item) }
+                        .getOrNull()
+                        ?.let(::add)
+                }
             }
             add(AgentMessage.user(prompt, images))
         }.toMutableList()
@@ -410,6 +458,7 @@ internal object AgentModelClient {
         val autoCompactionEnabled: Boolean = Prefs.Keys.BOOLEAN_DEFAULTS.getValue(Prefs.Keys.AGENT_AUTO_COMPACTION_ENABLED),
         val subagentTools: Boolean = Prefs.Keys.BOOLEAN_DEFAULTS.getValue(Prefs.Keys.AGENT_SUBAGENT_ENABLED),
         val authMode: String = ProviderAuthModes.API_KEY,
+        val toolProfile: String = AgentToolProfile.ALL.wireValue,
     ) {
         val usesHostedWebSearch: Boolean
             get() = hostedWebSearchEnabled && when (providerType) {

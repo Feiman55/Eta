@@ -1152,6 +1152,10 @@
   <string name="chat_reasoning_effort">思考强度，当前为 %1$s</string>
   <string name="status_unsupported">不支持</string>
   <string name="attachment_image">图片</string>
+  <string name="tool_profile_section_title">模式</string>
+  <string name="tool_profile_all_label">全能</string>
+  <string name="tool_profile_pure_chat_label">纯聊</string>
+  <string name="tool_profile_pure_chat_chip">纯聊</string>
   <string name="attachment_file">文件</string>
   <string name="attachment_folder">文件夹</string>
   <string name="attachment_enter_path">输入路径</string>

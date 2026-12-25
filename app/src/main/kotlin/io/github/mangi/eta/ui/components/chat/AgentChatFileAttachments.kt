@@ -34,6 +34,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
@@ -62,6 +63,8 @@ import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.model.AgentFileReference
 import io.github.mangi.eta.agent.model.AgentFileReferenceKind
+import io.github.mangi.eta.agent.model.AgentToolProfile
+import io.github.mangi.eta.agent.model.AgentToolProfileStore
 import io.github.mangi.eta.ui.model.PendingFileReferenceUi
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -229,6 +232,12 @@ internal fun AgentAttachmentPickerButton(
         if (uri != null) onAttachFolder(uri.toString())
     }
 
+    val currentToolProfile by AgentToolProfileStore.activeProfile.collectAsStateWithLifecycle()
+    val toolProfileSection = stringResource(R.string.tool_profile_section_title)
+    val toolProfileOptions = listOf(
+        AgentToolProfile.ALL to stringResource(R.string.tool_profile_all_label),
+        AgentToolProfile.PURE_CHAT to stringResource(R.string.tool_profile_pure_chat_label),
+    )
     val options = listOf(
         stringResource(R.string.attachment_image),
         stringResource(R.string.attachment_file),
@@ -287,6 +296,10 @@ internal fun AgentAttachmentPickerButton(
             rememberSymbolVector(MiuixIcons.Symbol.Folder),
             rememberSymbolVector(MiuixIcons.Symbol.Edit),
         )
+        val profileIcons = listOf(
+            rememberSymbolVector(MiuixIcons.Symbol.Rocket),
+            rememberSymbolVector(MiuixIcons.Symbol.Ai),
+        )
         TopLayer {
             GlassTransformPopup(
                 show = showPopup,
@@ -305,6 +318,17 @@ internal fun AgentAttachmentPickerButton(
                     )
                 },
             ) {
+                toolProfileOptions.forEachIndexed { index, (profile, label) ->
+                    GlassPopupItem(
+                        text = "$toolProfileSection · $label",
+                        icon = profileIcons[index],
+                        selected = currentToolProfile == profile,
+                        onClick = {
+                            showPopup = false
+                            AgentToolProfileStore.select(profile)
+                        },
+                    )
+                }
                 options.forEachIndexed { index, option ->
                     GlassPopupItem(
                         text = option,

@@ -1140,6 +1140,10 @@
   <string name="chat_reasoning_effort">思考強度，目前為 %1$s</string>
   <string name="status_unsupported">不支援</string>
   <string name="attachment_image">圖片</string>
+  <string name="tool_profile_section_title">模式</string>
+  <string name="tool_profile_all_label">全能</string>
+  <string name="tool_profile_pure_chat_label">純聊</string>
+  <string name="tool_profile_pure_chat_chip">純聊</string>
   <string name="attachment_file">檔案</string>
   <string name="attachment_folder">資料夾</string>
   <string name="attachment_enter_path">輸入路徑</string>

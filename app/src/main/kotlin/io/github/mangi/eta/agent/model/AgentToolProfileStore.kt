@@ -1,0 +1,73 @@
+package io.github.mangi.eta.agent.model
+
+import io.github.mangi.eta.config.Prefs
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
+
+/**
+ * 会话级工具档位的持久化与当前状态。
+ *
+ * 会话内固定，避免逐轮增删工具与系统前缀击穿 KV Cache；
+ * 用户切换档位时同步记住「新对话默认档位」，这样纯聊只需手动选一次。
+ */
+internal object AgentToolProfileStore {
+    private const val MAX_SAVED_PROFILES = 64
+
+    private val _profiles = MutableStateFlow(loadProfiles())
+    private val _defaultProfile = MutableStateFlow(loadDefaultProfile())
+    private val _activeConversationId = MutableStateFlow<String?>(null)
+    private val _activeProfile = MutableStateFlow(_defaultProfile.value)
+
+    val activeProfile: StateFlow<AgentToolProfile> = _activeProfile.asStateFlow()
+
+    fun profileFor(conversationId: String?): AgentToolProfile =
+        if (conversationId == null) _defaultProfile.value
+        else _profiles.value[conversationId] ?: _defaultProfile.value
+
+    /** 由 AgentAppState 在选中会话或新建会话时同步，确保 UI 与运行配置读到同一档位。 */
+    fun setActiveConversation(conversationId: String?) {
+        _activeConversationId.value = conversationId
+        _activeProfile.value = profileFor(conversationId)
+    }
+
+    fun select(profile: AgentToolProfile) {
+        val conversationId = _activeConversationId.value
+        if (conversationId != null) {
+            val updated = LinkedHashMap(_profiles.value).apply {
+                remove(conversationId)
+                put(conversationId, profile)
+            }
+            while (updated.size > MAX_SAVED_PROFILES) {
+                val oldest = updated.keys.firstOrNull() ?: break
+                updated.remove(oldest)
+            }
+            val encoded = JSONObject().also { json ->
+                updated.forEach { (id, value) -> json.put(id, value.wireValue) }
+            }.toString()
+            Prefs.putLocalAgentString(Prefs.Keys.AGENT_CONVERSATION_TOOL_PROFILES_JSON, encoded)
+            _profiles.value = updated
+        }
+        Prefs.putLocalAgentString(Prefs.Keys.AGENT_DEFAULT_TOOL_PROFILE, profile.wireValue)
+        _defaultProfile.value = profile
+        _activeProfile.value = profile
+    }
+
+    private fun loadDefaultProfile(): AgentToolProfile =
+        AgentToolProfile.fromWireValue(
+            Prefs.getLocalAgentString(Prefs.Keys.AGENT_DEFAULT_TOOL_PROFILE),
+        )
+
+    private fun loadProfiles(): Map<String, AgentToolProfile> {
+        val raw = Prefs.getLocalAgentString(Prefs.Keys.AGENT_CONVERSATION_TOOL_PROFILES_JSON)
+            ?: return emptyMap()
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyMap()
+        val result = LinkedHashMap<String, AgentToolProfile>()
+        obj.keys().forEach { key ->
+            val profile = AgentToolProfile.fromWireValue(obj.optString(key))
+            if (profile != AgentToolProfile.ALL) result[key] = profile
+        }
+        return result
+    }
+}

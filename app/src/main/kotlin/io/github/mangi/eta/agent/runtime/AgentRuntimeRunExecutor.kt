@@ -174,7 +174,10 @@ internal class AgentRuntimeRunExecutor(
                     runBlocking { AgentMemoryRepository.isEnabled() }
                 }
             }
-            val memoryContext = if (memoryEnabled) {
+            val pureChat = io.github.mangi.eta.agent.model.AgentToolProfile.fromWireValue(
+                request.config.toolProfile,
+            ) == io.github.mangi.eta.agent.model.AgentToolProfile.PURE_CHAT
+            val memoryContext = if (memoryEnabled && !pureChat) {
                 runCatching {
                     ConversationMemoryPins.contextFor(
                         conversationId = conversationId,

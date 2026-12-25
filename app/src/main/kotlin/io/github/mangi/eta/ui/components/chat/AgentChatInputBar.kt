@@ -81,6 +81,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.model.AgentToolProfile
+import io.github.mangi.eta.agent.model.AgentToolProfileStore
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.repository.SpeechSettingsRepository
 import io.github.mangi.eta.ui.markdown.EditorialLineHeightStyle
@@ -471,6 +473,24 @@ internal fun AgentChatInputBar(
                                 onAttachFolder = onAttachFolder,
                                 onAttachFilePath = onAttachFilePath,
                             )
+
+                            val currentToolProfile by AgentToolProfileStore.activeProfile
+                                .collectAsStateWithLifecycle()
+                            if (currentToolProfile == AgentToolProfile.PURE_CHAT) {
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = stringResource(R.string.tool_profile_pure_chat_chip),
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(
+                                            MiuixTheme.colorScheme.surfaceContainerHigh,
+                                            CircleShape,
+                                        )
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
 
                             Spacer(modifier = Modifier.width(2.dp))
 
