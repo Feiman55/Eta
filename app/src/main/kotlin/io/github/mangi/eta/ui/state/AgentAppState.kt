@@ -1612,6 +1612,10 @@ internal class AgentAppState(
                         conversationProjectIds[conversationId]?.let { projectId ->
                             conversationProjectIds = conversationProjectIds + (branchId to projectId)
                         }
+                        AgentToolProfileStore.bindNewConversation(
+                            branchId,
+                            AgentToolProfileStore.profileFor(conversationId),
+                        )
                         updateConversation(branchId, created, updateTimestamp = false)
                         refreshConversationSummaries()
                         if (selectedConversationId == conversationId && conversationSelectionVersion == selectionVersion && !homeState.isStreaming) {
@@ -1645,6 +1649,7 @@ internal class AgentAppState(
             AgentModelClient.ConversationMessage(role = "assistant", content = text, messageId = greetingId),
         )
         currentDraftReasoningCustomized = false
+        AgentToolProfileStore.bindNewConversation(id)
         selectedConversationId = id
         AgentToolProfileStore.setActiveConversation(id)
         homeState = emptyChatState(defaultReasoningEffort()).withCurrentReasoningCapabilities().copy(
@@ -1979,6 +1984,7 @@ internal class AgentAppState(
         }
 
         val conversationId = selectedConversationId ?: newConversationId().also { newId ->
+            AgentToolProfileStore.bindNewConversation(newId)
             selectedConversationId = newId
             val assignedProjectId = draftProjectId
             if (assignedProjectId != null && projects.any { it.id == assignedProjectId }) {

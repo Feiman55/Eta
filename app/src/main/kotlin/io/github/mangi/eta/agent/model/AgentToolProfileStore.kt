@@ -22,9 +22,13 @@ internal object AgentToolProfileStore {
 
     val activeProfile: StateFlow<AgentToolProfile> = _activeProfile.asStateFlow()
 
+    /**
+     * 已显式设置档位的会话按各自记录；从未设置过的历史会话固定为全能，
+     * 绝不跟随「新对话默认档位」变化，避免切换默认时误改历史会话。
+     */
     fun profileFor(conversationId: String?): AgentToolProfile =
         if (conversationId == null) _defaultProfile.value
-        else _profiles.value[conversationId] ?: _defaultProfile.value
+        else _profiles.value[conversationId] ?: AgentToolProfile.ALL
 
     /** 由 AgentAppState 在选中会话或新建会话时同步，确保 UI 与运行配置读到同一档位。 */
     fun setActiveConversation(conversationId: String?) {
@@ -32,26 +36,33 @@ internal object AgentToolProfileStore {
         _activeProfile.value = profileFor(conversationId)
     }
 
+    /** 仅在新会话创建时调用：把当前「新对话默认档位」固定到该会话，不影响历史会话。 */
+    fun bindNewConversation(conversationId: String, profile: AgentToolProfile = _defaultProfile.value) {
+        if (profile == AgentToolProfile.ALL) return
+        persistProfiles(LinkedHashMap(_profiles.value).apply { put(conversationId, profile) })
+        if (_activeConversationId.value == conversationId) _activeProfile.value = profile
+    }
+
     fun select(profile: AgentToolProfile) {
         val conversationId = _activeConversationId.value
         if (conversationId != null) {
-            val updated = LinkedHashMap(_profiles.value).apply {
-                remove(conversationId)
-                put(conversationId, profile)
-            }
-            while (updated.size > MAX_SAVED_PROFILES) {
-                val oldest = updated.keys.firstOrNull() ?: break
-                updated.remove(oldest)
-            }
-            val encoded = JSONObject().also { json ->
-                updated.forEach { (id, value) -> json.put(id, value.wireValue) }
-            }.toString()
-            Prefs.putLocalAgentString(Prefs.Keys.AGENT_CONVERSATION_TOOL_PROFILES_JSON, encoded)
-            _profiles.value = updated
+            persistProfiles(LinkedHashMap(_profiles.value).apply { put(conversationId, profile) })
         }
         Prefs.putLocalAgentString(Prefs.Keys.AGENT_DEFAULT_TOOL_PROFILE, profile.wireValue)
         _defaultProfile.value = profile
         _activeProfile.value = profile
+    }
+
+    private fun persistProfiles(updated: LinkedHashMap<String, AgentToolProfile>) {
+        while (updated.size > MAX_SAVED_PROFILES) {
+            val oldest = updated.keys.firstOrNull() ?: break
+            updated.remove(oldest)
+        }
+        val encoded = JSONObject().also { json ->
+            updated.forEach { (id, value) -> json.put(id, value.wireValue) }
+        }.toString()
+        Prefs.putLocalAgentString(Prefs.Keys.AGENT_CONVERSATION_TOOL_PROFILES_JSON, encoded)
+        _profiles.value = updated
     }
 
     private fun loadDefaultProfile(): AgentToolProfile =
