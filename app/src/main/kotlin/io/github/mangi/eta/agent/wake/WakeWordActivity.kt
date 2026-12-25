@@ -155,7 +155,7 @@ class WakeWordActivity : Activity() {
         keywordInput = EditText(this).apply {
             hint = getString(R.string.wake_word_add_hint)
             textSize = 14f
-            singleLine = true
+            setSingleLine(true)
         }
         root.addView(keywordInput)
 
