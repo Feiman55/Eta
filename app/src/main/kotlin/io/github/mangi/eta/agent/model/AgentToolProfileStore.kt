@@ -46,10 +46,13 @@ internal object AgentToolProfileStore {
     fun select(profile: AgentToolProfile) {
         val conversationId = _activeConversationId.value
         if (conversationId != null) {
+            // 历史会话切档只改自己，不串改「新对话默认档位」
             persistProfiles(LinkedHashMap(_profiles.value).apply { put(conversationId, profile) })
+        } else {
+            // 仅在空白新对话切档时记住新对话默认
+            Prefs.putLocalAgentString(Prefs.Keys.AGENT_DEFAULT_TOOL_PROFILE, profile.wireValue)
+            _defaultProfile.value = profile
         }
-        Prefs.putLocalAgentString(Prefs.Keys.AGENT_DEFAULT_TOOL_PROFILE, profile.wireValue)
-        _defaultProfile.value = profile
         _activeProfile.value = profile
     }
 
