@@ -2240,11 +2240,17 @@ internal class AgentAppState(
         )
     }
 
-    fun messageRevisionImpact(messageId: String): MessageRevisionImpact? =
-        if (homeState.roleplay != null && messageId.startsWith("greeting-")) MessageRevisionImpact(0)
-        else revisionBoundary(messageId)?.let { boundary ->
+    fun messageRevisionImpact(messageId: String): MessageRevisionImpact? {
+        if (homeState.roleplay != null && messageId.startsWith("greeting-")) return MessageRevisionImpact(0)
+        // [Eta-Fork][LocalVision] 屏幕文字记录所在会话没有用户轮次，但删除仍需走 Eta 原生确认弹窗。
+        val target = homeState.messages.firstOrNull { it.id == messageId }
+        if (target is SystemNoticeMessageUi && target.code == SystemNoticeCode.ScreenRead) {
+            return MessageRevisionImpact(0)
+        }
+        return revisionBoundary(messageId)?.let { boundary ->
             MessageRevisionImpact(laterTurnCount = boundary.laterTurnCount)
         }
+    }
 
     private fun revisionBoundary(messageId: String): AgentConversationRevisionReducer.Boundary? =
         AgentConversationRevisionReducer.boundary(homeState, messageId).also { boundary ->
