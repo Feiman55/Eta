@@ -37,7 +37,11 @@ internal class KwsEngine(private val context: Context) {
 
         // [Eta-Fork] 严格校验唤醒词 token：任一 token 不在词表中，native 端会终止进程
         val configured = WakeWordSettings.keywords(context)
-        val supported = WakeWordKeywords.filterSupported(dir, configured)
+        var supported = WakeWordKeywords.filterSupported(dir, configured)
+        if (supported.isEmpty()) {
+            AndroidAgentLogger.warn("WakeWord: configured keywords unsupported, fallback to presets")
+            supported = WakeWordKeywords.filterSupported(dir, WakeWordKeywords.PRESETS)
+        }
         if (supported.isEmpty()) {
             AndroidAgentLogger.error("WakeWord: no supported keyword in model vocab")
             return false
@@ -91,8 +95,18 @@ internal class KwsEngine(private val context: Context) {
                 val result = engine.getResult(s)
                 if (result.keyword.isNotEmpty()) {
                     engine.reset(s)
-                    val normalized = normalize(result.keyword)
-                    return activeKeywords.firstOrNull { normalize(it.tokens) == normalized }
+                    val normalized = WakeWordKeywords.normalize(result.keyword)
+                    val matched = activeKeywords.firstOrNull {
+                        WakeWordKeywords.normalize(it.tokens) == normalized
+                    }
+                    // [Eta-Fork] 宁可档位回退也不能丢命中：native 返回的关键词串若与配置存在细微差异，
+                    // 仍按首词触发唤醒（默认全能），避免语音完全无响应。
+                    if (matched == null) {
+                        AndroidAgentLogger.warn(
+                            "WakeWord: keyword '$normalized' not in active list, fallback to first",
+                        )
+                    }
+                    return matched ?: activeKeywords.firstOrNull()
                 }
             }
             null
@@ -101,9 +115,6 @@ internal class KwsEngine(private val context: Context) {
             null
         }
     }
-
-    private fun normalize(tokens: String): String =
-        tokens.trim().split(Regex("\\s+")).joinToString(" ")
 
     fun release() {
         runCatching { stream?.release() }

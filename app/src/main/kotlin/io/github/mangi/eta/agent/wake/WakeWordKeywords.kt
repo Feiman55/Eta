@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.wake
 
 import io.github.mangi.eta.agent.model.AgentToolProfile
 import java.io.File
+import java.text.Normalizer
 
 /**
  * [Eta-Fork] 唤醒词配置与校验。
@@ -37,15 +38,18 @@ internal object WakeWordKeywords {
         Keyword(text = "小爱", tokens = "x iǎo ài", profile = AgentToolProfile.PURE_CHAT),
     )
 
-    /** 命中返回的拼音 token 串反查档位；容忍空白差异，未知词默认全能。 */
+    /** 命中返回的拼音 token 串反查档位；容忍空白与 Unicode 组合形式差异，未知词默认全能。 */
     fun profileForTokens(keywords: List<Keyword>, tokens: String): AgentToolProfile {
         val normalized = normalize(tokens)
         return keywords.firstOrNull { normalize(it.tokens) == normalized }?.profile
             ?: AgentToolProfile.ALL
     }
 
-    private fun normalize(tokens: String): String =
-        tokens.trim().split(Regex("\\s+")).joinToString(" ")
+    /** 统一空白与 NFC 归一化，避免词表/配置中带调拼音的组合形式不一致。 */
+    fun normalize(tokens: String): String =
+        Normalizer.normalize(tokens.trim(), Normalizer.Form.NFC)
+            .split(Regex("\\s+"))
+            .joinToString(" ")
 
     /** [Eta-Fork] 全局命中阈值，兼顾灵敏度与误触发。 */
     const val THRESHOLD = 0.30f
@@ -59,7 +63,10 @@ internal object WakeWordKeywords {
         if (!tokensFile.exists()) return emptySet()
         val known = HashSet<String>(2048)
         tokensFile.forEachLine { line ->
-            val t = line.substringBeforeLast(' ', "").trim()
+            val t = Normalizer.normalize(
+                line.substringBeforeLast(' ', "").trim(),
+                Normalizer.Form.NFC,
+            )
             if (t.isNotEmpty()) known.add(t)
         }
         return known
@@ -67,7 +74,8 @@ internal object WakeWordKeywords {
 
     /** 校验单个唤醒词的 token 是否全部存在于词表。 */
     fun isSupported(vocabulary: Set<String>, keyword: Keyword): Boolean =
-        keyword.tokens.split(' ').filter { it.isNotEmpty() }.all { it in vocabulary }
+        keyword.tokens.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            .all { Normalizer.normalize(it, Normalizer.Form.NFC) in vocabulary }
 
     /** 过滤出词表支持的唤醒词。 */
     fun filterSupported(dir: File, keywords: List<Keyword>): List<Keyword> {

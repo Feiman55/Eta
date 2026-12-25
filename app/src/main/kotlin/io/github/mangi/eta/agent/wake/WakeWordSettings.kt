@@ -60,11 +60,39 @@ internal object WakeWordSettings {
                 )
             }
             .toList()
-        return parsed.ifEmpty { WakeWordKeywords.PRESETS }
+        if (parsed.isEmpty()) return WakeWordKeywords.PRESETS
+
+        // [Eta-Fork] 老配置自愈：
+        // 1) 旧版预置的「伊娃」两词若留在共享文件里，升级后不会自动变成「小爱」；
+        // 2) 若文件里所有词都不在模型词表中，KwsEngine 会启动失败并停服，导致全部唤醒失效。
+        // 这两种情况都自动迁移到当前词表支持的预置词，并覆盖共享文件，保证升级即可唤醒。
+        val modelDir = KwsModelManager.dir(context)
+        val vocab = runCatching { WakeWordKeywords.loadVocabulary(modelDir) }.getOrDefault(emptySet())
+        val hasLegacyPreset = parsed.any { keyword ->
+            WakeWordKeywords.normalize(keyword.tokens) in LEGACY_PRESET_TOKENS
+        }
+        val noneSupported = vocab.isNotEmpty() &&
+            parsed.none { WakeWordKeywords.isSupported(vocab, it) }
+        if (hasLegacyPreset || noneSupported) {
+            val defaults = WakeWordKeywords.filterSupported(modelDir, WakeWordKeywords.PRESETS)
+            if (defaults.isNotEmpty()) {
+                runCatching { keywordsFile(context).writeText(serialize(defaults)) }
+                return defaults
+            }
+        }
+        return parsed
     }
 
+    private val LEGACY_PRESET_TOKENS = setOf(
+        "y ī w á",
+        "n ǐ h ǎo y ī w á",
+    )
+
+    private fun serialize(keywords: List<WakeWordKeywords.Keyword>): String =
+        keywords.joinToString("\n") { "${it.text}|${it.tokens}|${it.profile.wireValue}" }
+
     fun setKeywords(context: Context, keywords: List<WakeWordKeywords.Keyword>) {
-        val raw = keywords.joinToString("\n") { "${it.text}|${it.tokens}|${it.profile.wireValue}" }
+        val raw = serialize(keywords)
         runCatching { keywordsFile(context).writeText(raw) }
         sp(context).edit().putString(KEY_KEYWORDS, raw).commit()
     }
