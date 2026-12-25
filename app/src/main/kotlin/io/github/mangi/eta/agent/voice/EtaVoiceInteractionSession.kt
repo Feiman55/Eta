@@ -9,7 +9,6 @@ import android.os.Bundle
 import android.graphics.Bitmap
 import android.service.voice.VoiceInteractionSession
 import android.view.View
-import io.github.mangi.eta.agent.model.AgentToolProfile
 
 /**
  * 系统数字助理的入口桥接。
@@ -60,9 +59,9 @@ internal class EtaVoiceInteractionSession(context: Context) : VoiceInteractionSe
         super.onShow(args, showFlags)
         shown = true
         if (coalescedShow) return
+        // [Eta-Fork] 系统未透传档位时传 null，交由浮层服务读取 :voice 写的一次性交接文件
         val profile = args?.getString(EtaAssistantOverlayService.EXTRA_TOOL_PROFILE)
-            ?.let { AgentToolProfile.fromWireValue(it) }
-            ?: AgentToolProfile.ALL
+            ?.let { io.github.mangi.eta.agent.model.AgentToolProfile.fromWireValue(it) }
         EtaAssistantOverlayService.show(
             context,
             screenContext?.id,

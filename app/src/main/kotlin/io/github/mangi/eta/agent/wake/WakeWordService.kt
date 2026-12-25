@@ -182,7 +182,10 @@ class WakeWordService : android.app.Service() {
     private fun onWakeWord(keyword: String) {
         paused = true
         // [Eta-Fork] 命中词决定本次唤醒会话的工具档位（不影响聊天页档位设置）
-        WakeWordProfileState.set(WakeWordKeywords.profileForTokens(activeKeywords, keyword))
+        WakeWordProfileState.setForHandoff(
+            this,
+            WakeWordKeywords.profileForTokens(activeKeywords, keyword),
+        )
 
         // [Eta-Fork] 播放唤醒确认音：仅在语音唤醒命中时执行；
         // 快捷开关与长按电源键不经过 WakeWordService，因此不会发声。
@@ -270,7 +273,7 @@ class WakeWordService : android.app.Service() {
         paused = false
         unregisterOverlayReceiver()
         // [Eta-Fork] 唤醒会话结束即清档位，避免残留档位影响后续快捷开关/电源键入口
-        WakeWordProfileState.clear()
+        WakeWordProfileState.clearHandoff(this)
         AndroidAgentLogger.info("WakeWord: resume listening ($reason)")
     }
 

@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.wake
 
 import android.content.Context
+import java.io.File
 
 /**
  * [Eta-Fork] 语音唤醒的持久化配置。
@@ -8,8 +9,9 @@ import android.content.Context
  * 独立使用 SharedPreferences，避免改动上游 DataStore / Settings 数据模型，
  * 便于整个 agent/wake 目录删除时不留残留。
  *
- * 注意：读写都必须发生在**主进程**。服务运行在 `:voice` 进程，
- * 跨进程写 SharedPreferences 不会刷新主进程缓存（历史问题：通知停止后开关不同步）。
+ * 开关等仍由主进程写 SharedPreferences（:voice 进程只读）；
+ * 唤醒词列表由主进程写、:voice 进程监听服务实时读，因此改走同包共享文件，
+ * 避免 :voice 进程 SharedPreferences 缓存不刷新导致档位与词表停留在旧值。
  */
 internal object WakeWordSettings {
 
@@ -39,7 +41,10 @@ internal object WakeWordSettings {
      * 第三列省略时按全能兼容旧配置；未配置过时返回预置列表。
      */
     fun keywords(context: Context): List<WakeWordKeywords.Keyword> {
-        val raw = sp(context).getString(KEY_KEYWORDS, null)
+        val raw = runCatching {
+            val file = keywordsFile(context)
+            if (file.exists()) file.readText() else sp(context).getString(KEY_KEYWORDS, null)
+        }.getOrNull()
         if (raw.isNullOrBlank()) return WakeWordKeywords.PRESETS
         val parsed = raw.lineSequence()
             .mapNotNull { line ->
@@ -59,11 +64,16 @@ internal object WakeWordSettings {
 
     fun setKeywords(context: Context, keywords: List<WakeWordKeywords.Keyword>) {
         val raw = keywords.joinToString("\n") { "${it.text}|${it.tokens}|${it.profile.wireValue}" }
-        sp(context).edit().putString(KEY_KEYWORDS, raw).apply()
+        runCatching { keywordsFile(context).writeText(raw) }
+        sp(context).edit().putString(KEY_KEYWORDS, raw).commit()
     }
 
     /** 恢复默认预置唤醒词。 */
     fun resetKeywords(context: Context) {
-        sp(context).edit().remove(KEY_KEYWORDS).apply()
+        runCatching { keywordsFile(context).delete() }
+        sp(context).edit().remove(KEY_KEYWORDS).commit()
     }
+
+    private fun keywordsFile(context: Context): File =
+        File(context.applicationContext.filesDir, "wake_keywords.txt")
 }

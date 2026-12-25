@@ -37,12 +37,15 @@ internal object WakeWordKeywords {
         Keyword(text = "伊娃", tokens = "y ī w á", profile = AgentToolProfile.PURE_CHAT),
     )
 
-    /** 命中返回的拼音 token 串反查档位；未知词默认全能。 */
+    /** 命中返回的拼音 token 串反查档位；容忍空白差异，未知词默认全能。 */
     fun profileForTokens(keywords: List<Keyword>, tokens: String): AgentToolProfile {
-        val normalized = tokens.trim()
-        return keywords.firstOrNull { it.tokens.trim() == normalized }?.profile
+        val normalized = normalize(tokens)
+        return keywords.firstOrNull { normalize(it.tokens) == normalized }?.profile
             ?: AgentToolProfile.ALL
     }
+
+    private fun normalize(tokens: String): String =
+        tokens.trim().split(Regex("\\s+")).joinToString(" ")
 
     /** [Eta-Fork] 全局命中阈值，兼顾灵敏度与误触发。 */
     const val THRESHOLD = 0.30f

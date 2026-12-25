@@ -250,9 +250,11 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             AssistantSpeechForeground.ACTION_STOP -> { speechInput.cancel(); playback.stop() }
             ACTION_SHOW -> {
                 continuousDialogue = intent.getBooleanExtra(EXTRA_CONTINUOUS_DIALOGUE, false)
+                // [Eta-Fork] 优先用 Intent extra；系统未透传 showSession args 时回退到 :voice 写的一次性交接文件
+                val handoff = io.github.mangi.eta.agent.wake.WakeWordProfileState.takeHandoff(applicationContext)
                 wakeToolProfile = intent.getStringExtra(EXTRA_TOOL_PROFILE)
                     ?.let { AgentToolProfile.fromWireValue(it) }
-                    ?: AgentToolProfile.ALL
+                    ?: handoff
                 continuousEmptyRounds = 0
                 showEntry(intent.getStringExtra(EXTRA_SCREEN_CONTEXT_ID))
             }
