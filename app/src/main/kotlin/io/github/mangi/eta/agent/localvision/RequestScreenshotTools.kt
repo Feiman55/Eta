@@ -74,7 +74,7 @@ internal object RequestScreenshotTools {
         val content = JSONObject()
             .put("ok", true)
             .put("tool", TOOL_REQUEST_SCREENSHOT)
-            .put("message", "当前界面截图已附上，请自行看图识别目标并按屏幕像素给出坐标；截图不落盘。")
+            .put("message", "已附当前屏幕原图，请以图为准继续操作。")
             .put("coordinate_space", "screen")
             .put("screen_width", space?.screenWidth ?: image.width ?: 0)
             .put("screen_height", space?.screenHeight ?: image.height ?: 0)
