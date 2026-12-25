@@ -157,6 +157,7 @@ internal object AgentModelClient {
                 capabilities = capabilities,
                 localWebSearch = !config.usesHostedWebSearch,
                 disabledTools = Prefs.disabledTools(),
+                toolProfile = activeProfile,
             )
             for (index in 0 until additionalTools.length()) {
                 tools.put(additionalTools.opt(index))

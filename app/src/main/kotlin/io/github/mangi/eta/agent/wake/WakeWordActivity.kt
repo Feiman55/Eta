@@ -3,13 +3,11 @@ package io.github.mangi.eta.agent.wake
 import android.Manifest
 import android.app.Activity
 import android.content.Context
-import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -19,7 +17,6 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.device.AgentNotificationHistoryService
 import io.github.mangi.eta.agent.model.AgentToolProfile
 import java.util.concurrent.Executors
 
@@ -29,8 +26,7 @@ import java.util.concurrent.Executors
  * 包含四块：
  * 1) 模型管理：下载 / 删除，未安装时开关不可用；
  * 2) 总开关：启用/停用监听；
- * 3) 系统通知使用权：授予后纯聊唤醒词也能只读查询通知；
- * 4) 唤醒词：中文输入 + 自动转拼音 token + 全能/纯聊档位，列表展示中文与拼音，可删、可微调、可重置。
+ * 3) 唤醒词：中文输入 + 自动转拼音 token + 全能/纯聊档位，列表展示中文与拼音，可删、可微调、可重置。
  *
  * 全部读写都在主进程，避免与 :voice 进程内的服务跨进程写 SharedPreferences。
  */
@@ -41,7 +37,6 @@ class WakeWordActivity : Activity() {
     private lateinit var modelStatus: TextView
     private lateinit var downloadButton: Button
     private lateinit var deleteButton: Button
-    private lateinit var notificationStatus: TextView
     private lateinit var keywordsList: LinearLayout
     private lateinit var keywordInput: EditText
     private lateinit var manualPinyinInput: EditText
@@ -124,23 +119,6 @@ class WakeWordActivity : Activity() {
             gravity = Gravity.START
         }
         root.addView(status)
-
-        // ---- 通知使用权 ----
-        root.addView(TextView(this).apply {
-            text = getString(R.string.wake_word_notification_section)
-            textSize = 16f
-        })
-        notificationStatus = TextView(this).apply {
-            textSize = 13f
-            setPadding(0, dp(8), 0, dp(4))
-        }
-        root.addView(notificationStatus)
-        root.addView(Button(this).apply {
-            text = getString(R.string.wake_word_notification_grant)
-            setOnClickListener {
-                runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-            }
-        })
 
         // ---- 唤醒词列表 ----
         root.addView(TextView(this).apply {
@@ -429,13 +407,6 @@ class WakeWordActivity : Activity() {
             else -> getString(R.string.wake_word_status_off)
         }
 
-        notificationStatus.text = getString(
-            if (AgentNotificationHistoryService.isEnabled(this)) {
-                R.string.wake_word_notification_granted
-            } else {
-                R.string.wake_word_notification_denied
-            },
-        )
         refreshKeywordsList()
     }
 

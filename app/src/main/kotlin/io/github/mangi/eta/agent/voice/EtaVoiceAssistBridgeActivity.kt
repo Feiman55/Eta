@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
 import android.app.PendingIntent
+import io.github.mangi.eta.agent.wake.WakeWordProfileState
 
 /**
  * 瞬时桥接 Activity。
@@ -39,8 +40,13 @@ class EtaVoiceAssistBridgeActivity : Activity() {
             // 首选 voice interaction 会话（与长按电源键一致），失败回退浮层，两者都不启动其它界面。
             // [Eta-Fork] 桥仅被语音唤醒与快捷开关使用，两者都需要连续对话，故统一传 true；
             // 长按电源键不经过本 Activity，行为保持原样。
-            if (!EtaVoiceInteractionService.requestSession()) {
-                EtaAssistantOverlayService.show(this, null, continuousDialogue = true)
+            if (!EtaVoiceInteractionService.requestSession(WakeWordProfileState.current())) {
+                EtaAssistantOverlayService.show(
+                    this,
+                    null,
+                    continuousDialogue = true,
+                    toolProfile = WakeWordProfileState.current(),
+                )
             }
         }
 

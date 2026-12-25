@@ -32,10 +32,6 @@
     <string name="wake_word_keywords_empty">Enter at least one wake word</string>
     <string name="wake_word_keywords_unsupported">None of these tokens exist in the model vocabulary</string>
     <string name="wake_word_status_no_model">Model not installed, wake word is unavailable</string>
-    <string name="wake_word_notification_section">Read system notifications</string>
-    <string name="wake_word_notification_granted">Read system notifications: enabled</string>
-    <string name="wake_word_notification_denied">Read system notifications: disabled</string>
-    <string name="wake_word_notification_grant">Grant access</string>
     <string name="wake_word_add_hint">Chinese wake word, e.g. 你好伊娃</string>
     <string name="wake_word_add">Add</string>
     <string name="wake_word_delete">Delete</string>

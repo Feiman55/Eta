@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.model.catalog
 
+import io.github.mangi.eta.agent.model.AgentToolProfile
 import io.github.mangi.eta.agent.tool.AgentConsolidatedTools
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
 import io.github.mangi.eta.config.Prefs
@@ -20,11 +21,15 @@ internal object AgentToolCatalog {
         capabilities: AgentToolCapabilities = AgentToolCapabilities(rootAvailable = true),
         localWebSearch: Boolean = true,
         disabledTools: Set<String> = emptySet(),
+        toolProfile: AgentToolProfile = AgentToolProfile.ALL,
     ): JSONArray =
         capabilities.project(JSONArray().also { tools ->
             AgentContextAppToolCatalog.appendTo(tools)
-            // [Eta-Fork] 纯聊通知只读工具：受 capabilities 的通知使用权门禁约束
-            AgentNotificationReadToolCatalog.appendTo(tools)
+            // [Eta-Fork] 纯聊通知只读工具：仅纯聊档位注入，避免全能档位与既有通知工具重复；
+            // 仍走 capabilities 的通知使用权门禁
+            if (toolProfile == AgentToolProfile.PURE_CHAT) {
+                AgentNotificationReadToolCatalog.appendTo(tools)
+            }
             AgentContextAppToolCatalog.appendAppFunctions(
                 tools = tools,
                 allowList = deviceDirectTools,

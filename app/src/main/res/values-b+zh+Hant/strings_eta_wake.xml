@@ -32,10 +32,6 @@
     <string name="wake_word_keywords_empty">請至少填寫一個喚醒詞</string>
     <string name="wake_word_keywords_unsupported">這些 token 不在模型詞表中，無法使用</string>
     <string name="wake_word_status_no_model">模型未安裝，語音喚醒不可用</string>
-    <string name="wake_word_notification_section">讀取系統通知</string>
-    <string name="wake_word_notification_granted">讀取系統通知：已開啟</string>
-    <string name="wake_word_notification_denied">讀取系統通知：未開啟</string>
-    <string name="wake_word_notification_grant">去授權</string>
     <string name="wake_word_add_hint">輸入中文喚醒詞，如 你好伊娃</string>
     <string name="wake_word_add">新增</string>
     <string name="wake_word_delete">刪除</string>

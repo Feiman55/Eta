@@ -49,6 +49,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.model.AgentToolProfile
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.overlay.AgentOverlayVisibilityPolicy
 import io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayController
@@ -118,6 +119,9 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
 
     /** [Eta-Fork] 连续对话：仅语音唤醒与快捷开关入口启用，浮层关闭即失效。 */
     private var continuousDialogue = false
+
+    /** [Eta-Fork] 本次唤醒的工具档位：由 :voice 进程经 Intent 传入，主进程静态态读不到。 */
+    private var wakeToolProfile: AgentToolProfile = AgentToolProfile.ALL
 
     /** [Eta-Fork] 连续对话中连续无人说话的轮次，达到上限即停止续听。 */
     private var continuousEmptyRounds = 0
@@ -246,6 +250,9 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             AssistantSpeechForeground.ACTION_STOP -> { speechInput.cancel(); playback.stop() }
             ACTION_SHOW -> {
                 continuousDialogue = intent.getBooleanExtra(EXTRA_CONTINUOUS_DIALOGUE, false)
+                wakeToolProfile = intent.getStringExtra(EXTRA_TOOL_PROFILE)
+                    ?.let { AgentToolProfile.fromWireValue(it) }
+                    ?: AgentToolProfile.ALL
                 continuousEmptyRounds = 0
                 showEntry(intent.getStringExtra(EXTRA_SCREEN_CONTEXT_ID))
             }
@@ -258,7 +265,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        io.github.mangi.eta.agent.wake.WakeWordProfileState.clear()
+        wakeToolProfile = AgentToolProfile.ALL
         entryGeneration++
         entryShownUptimeMs = 0L
         EtaAssistantScreenContexts.release(entryScreenContext?.id)
@@ -595,7 +602,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             val runImages = listOfNotNull(screen.image)
             // [Eta-Fork] 语音唤醒档位只覆盖本次 RunRequest，不触碰聊天页会话档位存储
             val config = AgentModelClient.loadConfig().copy(
-                toolProfile = io.github.mangi.eta.agent.wake.WakeWordProfileState.current().wireValue,
+                toolProfile = wakeToolProfile.wireValue,
             )
             val payload = AgentExternalArchivePayload(
                 userText = normalized,
@@ -957,7 +964,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             return
         }
         // [Eta-Fork] 浮层关闭即结束连续对话，下次唤醒仍是全新会话
-        io.github.mangi.eta.agent.wake.WakeWordProfileState.clear()
+        wakeToolProfile = AgentToolProfile.ALL
         continuousDialogue = false
         continuousEmptyRounds = 0
         entryGeneration++
@@ -1186,6 +1193,9 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         /** [Eta-Fork] 启用连续对话（仅语音唤醒/快捷开关传入）。 */
         const val EXTRA_CONTINUOUS_DIALOGUE = "io.github.mangi.eta.extra.CONTINUOUS_DIALOGUE"
 
+        /** [Eta-Fork] 本次唤醒的工具档位，由 :voice 进程传给主进程浮层服务。 */
+        const val EXTRA_TOOL_PROFILE = "io.github.mangi.eta.extra.TOOL_PROFILE"
+
         /** [Eta-Fork] 续听前等待播报结束的上限。 */
         private const val SPEAK_WAIT_MS = 60_000L
 
@@ -1275,13 +1285,15 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             context: Context,
             screenContextId: String?,
             continuousDialogue: Boolean = false,
+            toolProfile: AgentToolProfile? = null,
         ) {
             context.applicationContext.startService(
                 Intent(context.applicationContext, EtaAssistantOverlayService::class.java)
                     .setAction(ACTION_SHOW)
                     .putExtra(EXTRA_SCREEN_CONTEXT_ID, screenContextId)
                     // [Eta-Fork] 仅在语音唤醒/快捷开关时为 true，长按电源键保持原行为
-                    .putExtra(EXTRA_CONTINUOUS_DIALOGUE, continuousDialogue),
+                    .putExtra(EXTRA_CONTINUOUS_DIALOGUE, continuousDialogue)
+                    .putExtra(EXTRA_TOOL_PROFILE, toolProfile?.wireValue),
             )
         }
 

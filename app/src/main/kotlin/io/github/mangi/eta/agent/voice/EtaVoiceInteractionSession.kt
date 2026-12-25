@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.graphics.Bitmap
 import android.service.voice.VoiceInteractionSession
 import android.view.View
+import io.github.mangi.eta.agent.model.AgentToolProfile
 
 /**
  * 系统数字助理的入口桥接。
@@ -59,7 +60,14 @@ internal class EtaVoiceInteractionSession(context: Context) : VoiceInteractionSe
         super.onShow(args, showFlags)
         shown = true
         if (coalescedShow) return
-        EtaAssistantOverlayService.show(context, screenContext?.id)
+        val profile = args?.getString(EtaAssistantOverlayService.EXTRA_TOOL_PROFILE)
+            ?.let { AgentToolProfile.fromWireValue(it) }
+            ?: AgentToolProfile.ALL
+        EtaAssistantOverlayService.show(
+            context,
+            screenContext?.id,
+            toolProfile = profile,
+        )
     }
 
     override fun onHandleAssist(state: AssistState) {
