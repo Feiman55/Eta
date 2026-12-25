@@ -35,19 +35,22 @@ internal object WakeWordSettings {
     }
 
     /**
-     * 当前启用的唤醒词，每行 `展示文本|拼音token串`。
-     * 未配置过时返回预置列表。
+     * 当前启用的唤醒词，每行 `展示文本|拼音token串|档位`。
+     * 第三列省略时按全能兼容旧配置；未配置过时返回预置列表。
      */
     fun keywords(context: Context): List<WakeWordKeywords.Keyword> {
         val raw = sp(context).getString(KEY_KEYWORDS, null)
         if (raw.isNullOrBlank()) return WakeWordKeywords.PRESETS
         val parsed = raw.lineSequence()
             .mapNotNull { line ->
-                val idx = line.indexOf('|')
-                if (idx <= 0 || idx >= line.length - 1) null
+                val parts = line.split('|')
+                if (parts.size < 2 || parts[0].isBlank() || parts[1].isBlank()) null
                 else WakeWordKeywords.Keyword(
-                    text = line.substring(0, idx),
-                    tokens = line.substring(idx + 1),
+                    text = parts[0].trim(),
+                    tokens = parts[1].trim(),
+                    profile = parts.getOrNull(2)?.trim()?.let {
+                        io.github.mangi.eta.agent.model.AgentToolProfile.fromWireValue(it)
+                    } ?: io.github.mangi.eta.agent.model.AgentToolProfile.ALL,
                 )
             }
             .toList()
@@ -55,7 +58,7 @@ internal object WakeWordSettings {
     }
 
     fun setKeywords(context: Context, keywords: List<WakeWordKeywords.Keyword>) {
-        val raw = keywords.joinToString("\n") { "${it.text}|${it.tokens}" }
+        val raw = keywords.joinToString("\n") { "${it.text}|${it.tokens}|${it.profile.wireValue}" }
         sp(context).edit().putString(KEY_KEYWORDS, raw).apply()
     }
 

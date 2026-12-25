@@ -359,6 +359,10 @@ internal class AgentLocalTools(
                 "wait_for_text" -> textResult(guiTools.waitForText(args))
                 "wait_for_package" -> textResult(guiTools.waitForPackage(args))
                 "open_system_panel" -> textResult(guiTools.openSystemPanel(args))
+                // [Eta-Fork] 纯聊通知只读工具：独立门禁，只受系统通知使用权约束
+                "read_notifications" ->
+                    structuredDeviceTools.execute(effectiveName, args)
+                        ?: textResult(errorResult("UNKNOWN_TOOL", "未知通知工具"))
                 in DEVICE_TOOL_NAMES ->
                     structuredDeviceTools.execute(effectiveName, args)
                         ?: textResult(errorResult("UNKNOWN_TOOL", "未知设备工具"))

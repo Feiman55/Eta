@@ -23,6 +23,8 @@ internal object AgentToolCatalog {
     ): JSONArray =
         capabilities.project(JSONArray().also { tools ->
             AgentContextAppToolCatalog.appendTo(tools)
+            // [Eta-Fork] 纯聊通知只读工具：受 capabilities 的通知使用权门禁约束
+            AgentNotificationReadToolCatalog.appendTo(tools)
             AgentContextAppToolCatalog.appendAppFunctions(
                 tools = tools,
                 allowList = deviceDirectTools,

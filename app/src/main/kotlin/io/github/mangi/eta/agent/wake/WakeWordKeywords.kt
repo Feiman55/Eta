@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.wake
 
+import io.github.mangi.eta.agent.model.AgentToolProfile
 import java.io.File
 
 /**
@@ -13,25 +14,35 @@ import java.io.File
  */
 internal object WakeWordKeywords {
 
-    /** [Eta-Fork] 单个唤醒词。 */
+    /** [Eta-Fork] 单个唤醒词；profile 决定本次唤醒会话的工具档位。 */
     data class Keyword(
         val text: String,
         val tokens: String,
+        val profile: AgentToolProfile = AgentToolProfile.ALL,
     )
 
     /** [Eta-Fork] 最多允许的唤醒词数量（词越多误触发概率越高）。 */
     const val MAX_KEYWORDS = 4
 
     /**
-     * [Eta-Fork] 预置唤醒词。
+     * [Eta-Fork] 预置唤醒词：两瓦力全能、两伊娃纯聊，正好用满 4 词上限。
      *
      * 「瓦力 / 挖李 / 蛙里」拼音完全相同（w ǎ l ì），在模型层面是同一个唤醒词，
      * 配置多条不会提高识别率，因此合并为一条展示。
      */
     val PRESETS: List<Keyword> = listOf(
-        Keyword(text = "你好瓦力", tokens = "n ǐ h ǎo w ǎ l ì"),
-        Keyword(text = "瓦力（挖李/蛙里等同音）", tokens = "w ǎ l ì"),
+        Keyword(text = "你好瓦力", tokens = "n ǐ h ǎo w ǎ l ì", profile = AgentToolProfile.ALL),
+        Keyword(text = "瓦力（挖李/蛙里等同音）", tokens = "w ǎ l ì", profile = AgentToolProfile.ALL),
+        Keyword(text = "你好伊娃", tokens = "n ǐ h ǎo y ī w á", profile = AgentToolProfile.PURE_CHAT),
+        Keyword(text = "伊娃", tokens = "y ī w á", profile = AgentToolProfile.PURE_CHAT),
     )
+
+    /** 命中返回的拼音 token 串反查档位；未知词默认全能。 */
+    fun profileForTokens(keywords: List<Keyword>, tokens: String): AgentToolProfile {
+        val normalized = tokens.trim()
+        return keywords.firstOrNull { it.tokens.trim() == normalized }?.profile
+            ?: AgentToolProfile.ALL
+    }
 
     /** [Eta-Fork] 全局命中阈值，兼顾灵敏度与误触发。 */
     const val THRESHOLD = 0.30f

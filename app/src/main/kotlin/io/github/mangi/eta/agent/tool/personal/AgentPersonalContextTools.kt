@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.tool.personal
 
 import android.app.AppOpsManager
+import android.app.Notification
 import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.app.usage.UsageEvents
@@ -23,12 +24,59 @@ internal class AgentPersonalContextTools(private val context: Context) {
     private val notificationHistory by lazy { NotificationHistoryRepository(context) }
 
     fun execute(name: String, args: JSONObject): AgentModelClient.ToolResult? = when (name) {
+        "read_notifications" -> text(readNotifications(args))
         "search_notification_history" -> text(searchNotificationHistory(args))
         "recent_app_activity" -> text(recentAppActivity(args))
         "app_usage_summary" -> text(appUsageSummary(args))
         "get_current_location" -> text(currentLocation())
         "get_device_environment" -> text(deviceEnvironment())
         else -> null
+    }
+
+    /** [Eta-Fork] 纯聊通知只读工具：只查系统通知历史或当前状态栏，不触碰其他个人数据源。 */
+    private fun readNotifications(args: JSONObject): String {
+        if (!AgentNotificationHistoryService.isEnabled(context)) {
+            return error(
+                "NOTIFICATION_ACCESS_REQUIRED",
+                "请先在设置中授予 Eta 通知使用权；授权后可读取最近 7 天通知与当前状态栏通知",
+            )
+        }
+        val limit = args.optInt("limit", 20).coerceIn(1, 50)
+        val source = args.optString("source", "notification_history").trim()
+        if (source == "active_notifications") {
+            val current = AgentNotificationHistoryService.currentNotifications().orEmpty()
+            val items = JSONArray()
+            for (sbn in current.take(limit)) {
+                val extras = sbn.notification.extras
+                items.put(
+                    JSONObject()
+                        .put("package_name", sbn.packageName)
+                        .put("title", extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+                        .put("text", extras.getCharSequence(Notification.EXTRA_TEXT)?.toString())
+                        .put("sub_text", extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString())
+                        .put("posted_at", sbn.postTime),
+                )
+            }
+            return JSONObject()
+                .put("ok", true)
+                .put("tool", "read_notifications")
+                .put("source", source)
+                .put("items", items)
+                .put("count", items.length())
+                .toString()
+        }
+        val raw = notificationHistory.search(
+            query = args.optString("query").trim(),
+            packageName = "",
+            maxAgeHours = args.optInt("max_age_hours", 168).coerceIn(1, 168),
+            limit = limit,
+        )
+        return runCatching {
+            JSONObject(raw)
+                .put("tool", "read_notifications")
+                .put("source", "notification_history")
+                .toString()
+        }.getOrDefault(raw)
     }
 
     private fun searchNotificationHistory(args: JSONObject): String {

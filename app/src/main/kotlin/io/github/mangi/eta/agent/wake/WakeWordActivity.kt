@@ -3,12 +3,15 @@ package io.github.mangi.eta.agent.wake
 import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.Gravity
+import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -16,15 +19,18 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.device.AgentNotificationHistoryService
+import io.github.mangi.eta.agent.model.AgentToolProfile
 import java.util.concurrent.Executors
 
 /**
  * [Eta-Fork] 语音唤醒设置页。
  *
- * 包含三块：
+ * 包含四块：
  * 1) 模型管理：下载 / 删除，未安装时开关不可用；
  * 2) 总开关：启用/停用监听；
- * 3) 唤醒词：展示当前配置，可编辑（每行 `展示名|拼音token`）。
+ * 3) 系统通知使用权：授予后纯聊唤醒词也能只读查询通知；
+ * 4) 唤醒词：中文输入 + 自动转拼音 token + 全能/纯聊档位，列表展示中文与拼音，可删、可微调、可重置。
  *
  * 全部读写都在主进程，避免与 :voice 进程内的服务跨进程写 SharedPreferences。
  */
@@ -35,8 +41,15 @@ class WakeWordActivity : Activity() {
     private lateinit var modelStatus: TextView
     private lateinit var downloadButton: Button
     private lateinit var deleteButton: Button
-    private lateinit var keywordsView: TextView
-    private lateinit var keywordsInput: EditText
+    private lateinit var notificationStatus: TextView
+    private lateinit var keywordsList: LinearLayout
+    private lateinit var keywordInput: EditText
+    private lateinit var manualPinyinInput: EditText
+    private lateinit var manualPinyinToggle: Button
+    private lateinit var allModeButton: Button
+    private lateinit var pureChatModeButton: Button
+
+    private var selectedProfile: AgentToolProfile = AgentToolProfile.ALL
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
@@ -112,46 +125,96 @@ class WakeWordActivity : Activity() {
         }
         root.addView(status)
 
-        // ---- 唤醒词 ----
+        // ---- 通知使用权 ----
+        root.addView(TextView(this).apply {
+            text = getString(R.string.wake_word_notification_section)
+            textSize = 16f
+        })
+        notificationStatus = TextView(this).apply {
+            textSize = 13f
+            setPadding(0, dp(8), 0, dp(4))
+        }
+        root.addView(notificationStatus)
+        root.addView(Button(this).apply {
+            text = getString(R.string.wake_word_notification_grant)
+            setOnClickListener {
+                runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+            }
+        })
+
+        // ---- 唤醒词列表 ----
         root.addView(TextView(this).apply {
             text = getString(R.string.wake_word_keywords_section)
             textSize = 16f
+            setPadding(0, dp(20), 0, 0)
         })
-        keywordsView = TextView(this).apply {
-            textSize = 13f
-            setPadding(0, dp(8), 0, dp(8))
-        }
-        root.addView(keywordsView)
+        keywordsList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(keywordsList)
 
-        keywordsInput = EditText(this).apply {
-            hint = getString(R.string.wake_word_keywords_hint)
-            textSize = 13f
-            minLines = 3
-            gravity = Gravity.TOP or Gravity.START
+        // ---- 新增区：中文 + 模式 ----
+        keywordInput = EditText(this).apply {
+            hint = getString(R.string.wake_word_add_hint)
+            textSize = 14f
+            singleLine = true
         }
-        root.addView(keywordsInput)
+        root.addView(keywordInput)
+
+        val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        allModeButton = Button(this).apply {
+            setOnClickListener {
+                selectedProfile = AgentToolProfile.ALL
+                updateModeButtons()
+            }
+        }
+        pureChatModeButton = Button(this).apply {
+            setOnClickListener {
+                selectedProfile = AgentToolProfile.PURE_CHAT
+                updateModeButtons()
+            }
+        }
+        modeRow.addView(allModeButton)
+        modeRow.addView(pureChatModeButton)
+        root.addView(modeRow)
+
+        manualPinyinToggle = Button(this).apply {
+            text = getString(R.string.wake_word_manual_pinyin)
+            setOnClickListener {
+                manualPinyinInput.visibility =
+                    if (manualPinyinInput.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            }
+        }
+        root.addView(manualPinyinToggle)
+        manualPinyinInput = EditText(this).apply {
+            hint = getString(R.string.wake_word_manual_pinyin_hint)
+            textSize = 13f
+            visibility = View.GONE
+        }
+        root.addView(manualPinyinInput)
 
         val kwRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         kwRow.addView(Button(this).apply {
-            text = getString(R.string.wake_word_keywords_save)
-            setOnClickListener { saveKeywords() }
+            text = getString(R.string.wake_word_add)
+            setOnClickListener { addKeyword() }
         })
         kwRow.addView(Button(this).apply {
             text = getString(R.string.wake_word_keywords_reset)
-            setOnClickListener {
-                WakeWordSettings.resetKeywords(this@WakeWordActivity)
-                refresh()
-            }
+            setOnClickListener { resetKeywords() }
         })
         root.addView(kwRow)
 
         root.addView(TextView(this).apply {
+            text = getString(R.string.wake_word_keywords_note)
+            textSize = 12f
+            setPadding(0, dp(12), 0, dp(8))
+        })
+        root.addView(TextView(this).apply {
             text = getString(R.string.wake_word_note)
             textSize = 12f
-            setPadding(0, dp(16), 0, 0)
+            setPadding(0, dp(4), 0, 0)
         })
 
         setContentView(ScrollView(this).apply { addView(root) })
+        updateModeButtons()
         refresh()
     }
 
@@ -257,47 +320,83 @@ class WakeWordActivity : Activity() {
 
     // ---- 唤醒词 ----
 
-    private fun saveKeywords() {
-        val dir = KwsModelManager.dir(this)
+    private fun updateModeButtons() {
+        val all = getString(R.string.wake_word_profile_all)
+        val pure = getString(R.string.wake_word_profile_pure_chat)
+        allModeButton.text = if (selectedProfile == AgentToolProfile.ALL) "✓ $all" else all
+        pureChatModeButton.text = if (selectedProfile == AgentToolProfile.PURE_CHAT) "✓ $pure" else pure
+    }
+
+    private fun addKeyword() {
         if (!KwsModelManager.isInstalled(this)) {
             modelStatus.text = getString(R.string.wake_word_model_required)
             return
         }
-        val vocab = WakeWordKeywords.loadVocabulary(dir)
-        val parsed = keywordsInput.text.toString()
-            .lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .mapNotNull { line ->
-                val idx = line.indexOf('|')
-                if (idx <= 0 || idx >= line.length - 1) null
-                else WakeWordKeywords.Keyword(
-                    text = line.substring(0, idx).trim(),
-                    tokens = line.substring(idx + 1).trim(),
+        val text = keywordInput.text.toString().trim()
+        if (text.isEmpty()) return
+        val current = WakeWordSettings.keywords(this).toMutableList()
+        if (current.size >= WakeWordKeywords.MAX_KEYWORDS) {
+            modelStatus.text = getString(R.string.wake_word_limit_reached)
+            return
+        }
+        val manual = manualPinyinInput.text.toString().trim()
+        val tokens: String = if (manual.isNotEmpty()) {
+            manual
+        } else {
+            val converted = WakeWordPinyin.convert(this, text)
+            if (converted.unsupportedChars.isNotEmpty()) {
+                modelStatus.text = getString(
+                    R.string.wake_word_unsupported_chars,
+                    converted.unsupportedChars.joinToString(""),
                 )
+                return
             }
-            .toList()
+            converted.tokens
+        }
+        val keyword = WakeWordKeywords.Keyword(
+            text = text,
+            tokens = tokens,
+            profile = selectedProfile,
+        )
+        val vocab = WakeWordKeywords.loadVocabulary(KwsModelManager.dir(this))
+        if (!WakeWordKeywords.isSupported(vocab, keyword)) {
+            modelStatus.text = getString(R.string.wake_word_unsupported_tokens)
+            return
+        }
+        current.add(keyword)
+        applyKeywords(current)
+        keywordInput.setText("")
+        manualPinyinInput.setText("")
+    }
 
-        if (parsed.isEmpty()) {
+    private fun removeKeyword(index: Int) {
+        val current = WakeWordSettings.keywords(this).toMutableList()
+        if (index !in current.indices) return
+        current.removeAt(index)
+        if (current.isEmpty()) {
             modelStatus.text = getString(R.string.wake_word_keywords_empty)
             return
         }
+        applyKeywords(current)
+    }
 
-        val supported = parsed.filter { WakeWordKeywords.isSupported(vocab, it) }
-        if (supported.isEmpty()) {
-            modelStatus.text = getString(R.string.wake_word_keywords_unsupported)
-            return
-        }
+    private fun resetKeywords() {
+        WakeWordSettings.resetKeywords(this)
+        restartListeningIfEnabled()
+        refresh()
+    }
 
-        WakeWordSettings.setKeywords(this, supported.take(WakeWordKeywords.MAX_KEYWORDS))
+    private fun applyKeywords(keywords: List<WakeWordKeywords.Keyword>) {
+        WakeWordSettings.setKeywords(this, keywords)
+        restartListeningIfEnabled()
+        refresh()
+    }
 
-        // 正在监听时重启服务以加载新唤醒词
+    private fun restartListeningIfEnabled() {
         if (WakeWordSettings.isEnabled(this)) {
             WakeWordController.setEnabled(this, false)
             WakeWordController.setEnabled(this, true)
         }
-        keywordsInput.setText("")
-        refresh()
     }
 
     // ---- 刷新 ----
@@ -330,10 +429,41 @@ class WakeWordActivity : Activity() {
             else -> getString(R.string.wake_word_status_off)
         }
 
-        val current = WakeWordSettings.keywords(this)
-        keywordsView.text = current.joinToString("\n") { "${it.text}  ←  ${it.tokens}" }
-        if (keywordsInput.text.isNullOrBlank()) {
-            keywordsInput.hint = current.joinToString("\n") { "${it.text}|${it.tokens}" }
+        notificationStatus.text = getString(
+            if (AgentNotificationHistoryService.isEnabled(this)) {
+                R.string.wake_word_notification_granted
+            } else {
+                R.string.wake_word_notification_denied
+            },
+        )
+        refreshKeywordsList()
+    }
+
+    private fun refreshKeywordsList() {
+        val density = resources.displayMetrics.density
+        fun dp(v: Int) = (v * density).toInt()
+        keywordsList.removeAllViews()
+        WakeWordSettings.keywords(this).forEachIndexed { index, keyword ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(3), 0, dp(3))
+            }
+            val mode = if (keyword.profile == AgentToolProfile.PURE_CHAT) {
+                getString(R.string.wake_word_profile_pure_chat)
+            } else {
+                getString(R.string.wake_word_profile_all)
+            }
+            row.addView(TextView(this).apply {
+                text = "$mode · ${keyword.text}  ←  ${keyword.tokens}"
+                textSize = 13f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            row.addView(Button(this).apply {
+                text = getString(R.string.wake_word_delete)
+                setOnClickListener { removeKeyword(index) }
+            })
+            keywordsList.addView(row)
         }
     }
 

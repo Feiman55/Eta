@@ -11,7 +11,7 @@ import org.json.JSONArray
 internal enum class AgentToolProfile(val wireValue: String) {
     ALL("all"),
 
-    /** 纯聊：仅只读时间/位置与公网检索，无设备操作、无持久记忆。 */
+    /** 纯聊：仅只读时间/位置、公网检索与系统通知，无设备操作、无持久记忆。 */
     PURE_CHAT("pure_chat"),
     ;
 
@@ -31,6 +31,7 @@ internal enum class AgentToolProfile(val wireValue: String) {
             "get_current_context",
             "web_search",
             "fetch_url",
+            "read_notifications",
         )
 
         fun fromWireValue(raw: String?): AgentToolProfile =

@@ -258,6 +258,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        io.github.mangi.eta.agent.wake.WakeWordProfileState.clear()
         entryGeneration++
         entryShownUptimeMs = 0L
         EtaAssistantScreenContexts.release(entryScreenContext?.id)
@@ -592,7 +593,10 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             val speechConfig = if (fromSpeech) SpeechSettingsRepository.settings() else null
             val screen = capture?.snapshot() ?: EtaAssistantScreenContext.Snapshot()
             val runImages = listOfNotNull(screen.image)
-            val config = AgentModelClient.loadConfig()
+            // [Eta-Fork] 语音唤醒档位只覆盖本次 RunRequest，不触碰聊天页会话档位存储
+            val config = AgentModelClient.loadConfig().copy(
+                toolProfile = io.github.mangi.eta.agent.wake.WakeWordProfileState.current().wireValue,
+            )
             val payload = AgentExternalArchivePayload(
                 userText = normalized,
                 conversationKey = conversationKey,
@@ -953,6 +957,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             return
         }
         // [Eta-Fork] 浮层关闭即结束连续对话，下次唤醒仍是全新会话
+        io.github.mangi.eta.agent.wake.WakeWordProfileState.clear()
         continuousDialogue = false
         continuousEmptyRounds = 0
         entryGeneration++

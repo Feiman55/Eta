@@ -56,6 +56,8 @@ internal object AgentToolRequirements {
             "reply_message", "confirm_send",
             // [Eta-Fork][LocalVision] 显式看图工具：复用现有截图封装，不额外依赖特权
             "request_screenshot",
+            // [Eta-Fork] 纯聊通知只读工具：仅依赖系统通知使用权
+            "read_notifications",
         )
         register(
             RootRequirement.PARTIAL,
@@ -102,6 +104,7 @@ internal object AgentToolRequirements {
         ).forEach { name -> put(name, getValue(name).copy(gui = true, freshObservation = true)) }
         mapOf(
             "recent_notifications" to ToolSystemAccess.NOTIFICATIONS,
+            "read_notifications" to ToolSystemAccess.NOTIFICATIONS,
             "search_notification_history" to ToolSystemAccess.NOTIFICATIONS,
             "search_personal_orders" to ToolSystemAccess.NOTIFICATIONS,
             "recent_app_activity" to ToolSystemAccess.USAGE,

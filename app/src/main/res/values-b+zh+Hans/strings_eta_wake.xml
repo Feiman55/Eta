@@ -32,4 +32,19 @@
     <string name="wake_word_keywords_empty">请至少填写一个唤醒词</string>
     <string name="wake_word_keywords_unsupported">这些 token 不在模型词表中，无法使用</string>
     <string name="wake_word_status_no_model">模型未安装，语音唤醒不可用</string>
+    <string name="wake_word_notification_section">读取系统通知</string>
+    <string name="wake_word_notification_granted">读取系统通知：已开启</string>
+    <string name="wake_word_notification_denied">读取系统通知：未开启</string>
+    <string name="wake_word_notification_grant">去授权</string>
+    <string name="wake_word_add_hint">输入中文唤醒词，如 你好伊娃</string>
+    <string name="wake_word_add">添加</string>
+    <string name="wake_word_delete">删除</string>
+    <string name="wake_word_manual_pinyin">手动调整拼音（可选）</string>
+    <string name="wake_word_manual_pinyin_hint">拼音 token，如 n ǐ h ǎo y ī w á</string>
+    <string name="wake_word_profile_all">全能</string>
+    <string name="wake_word_profile_pure_chat">纯聊</string>
+    <string name="wake_word_limit_reached">最多 4 个唤醒词，请先删除一个</string>
+    <string name="wake_word_unsupported_chars">暂不支持这些字：%1$s</string>
+    <string name="wake_word_unsupported_tokens">模型词表不支持该拼音，请手动调整</string>
+    <string name="wake_word_keywords_note">全能可操作手机；纯聊只回答问题、查时间与联网，不执行设备操作。手动调整拼音可纠正多音字。</string>
 </resources>
