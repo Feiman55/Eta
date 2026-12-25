@@ -85,7 +85,7 @@ internal object ScreenReadController {
                         AndroidAgentLogger.info("LocalVision screen read: no text recognized boxes=${boxes.size}")
                         return@launch
                     }
-                    val recorded = ScreenReadStore.append(context, text)
+                    val recorded = ScreenReadStore.append(text)
                     AndroidAgentLogger.info(
                         "LocalVision screen read: mode=$mode boxes=${boxes.size} " +
                             "chars=${text.length} recorded=$recorded"

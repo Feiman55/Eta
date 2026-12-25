@@ -3167,27 +3167,33 @@ internal class AgentAppState(
         }
     }
 
-    /** [Eta-Fork][LocalVision] 把本地 OCR 读屏文本追加到当前会话，完全不触碰 history / journal。 */
+    /**
+     * [Eta-Fork][LocalVision] 像语音唤醒/快捷开关一样，为每次 OCR 记录新建一条独立会话并切换过去。
+     *
+     * 会话元数据走与 [sendCurrentMessage] / [openAssistantConversation] 相同的
+     * conversationsById + conversationTitles + selectConversation + persistConversations 链路；
+     * 正文只放 system_notice(screen_read)，不触碰 history / journal，模型上下文零增量。
+     */
     private fun applyScreenReadNotice(text: String) {
         val content = text.trim()
         if (content.isBlank()) return
-        val conversationId = selectedConversationId ?: newConversationId().also { newId ->
-            selectedConversationId = newId
-            conversationsById = conversationsById + (newId to homeState)
-            val assignedProjectId = draftProjectId
-            if (assignedProjectId != null && projects.any { it.id == assignedProjectId }) {
-                conversationProjectIds = conversationProjectIds + (newId to assignedProjectId)
-                draftProjectId = null
-            }
-        }
-        val base = conversationsById[conversationId] ?: homeState
         val notice = SystemNoticeMessageUi(
             id = "screen-read-${UUID.randomUUID()}",
             code = SystemNoticeCode.ScreenRead,
             detail = content,
         )
-        updateConversation(conversationId, base.copy(messages = base.messages + notice))
-        conversationPaneState = conversationPaneState.copy(selectedConversationId = conversationId)
+        val conversationId = newConversationId()
+        val state = emptyChatState(defaultReasoningEffort(null)).copy(messages = listOf(notice))
+        val title = content.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty().take(MAX_TITLE_CHARS)
+        val now = System.currentTimeMillis()
+        conversationsById = conversationsById + (conversationId to state)
+        conversationTitles = conversationTitles + (conversationId to title)
+        conversationUpdatedAt = conversationUpdatedAt + (conversationId to now)
+        val assignedProjectId = draftProjectId
+        if (assignedProjectId != null && projects.any { it.id == assignedProjectId }) {
+            conversationProjectIds = conversationProjectIds + (conversationId to assignedProjectId)
+        }
+        selectConversation(conversationId)
         refreshConversationSummaries()
         persistConversations()
     }
