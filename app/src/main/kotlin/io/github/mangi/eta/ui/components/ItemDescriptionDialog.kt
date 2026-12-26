@@ -28,6 +28,7 @@ internal fun ItemDescriptionDialog(
     title: String,
     description: String,
     onDismiss: () -> Unit,
+    onEdit: (() -> Unit)? = null,
 ) {
     var retainedTitle by remember { mutableStateOf(title) }
     var retainedDescription by remember { mutableStateOf(description) }
@@ -54,17 +55,26 @@ internal fun ItemDescriptionDialog(
                     .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState()),
             )
-            GlassDialogButton(
-                onClick = onDismiss,
-                role = GlassDialogButtonRole.Normal,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = stringResource(R.string.action_close),
-                    style = MiuixTheme.textStyles.button,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            if (onEdit != null) {
+                DialogActions(
+                    confirmText = stringResource(R.string.action_edit),
+                    cancelText = stringResource(R.string.action_close),
+                    onCancel = onDismiss,
+                    onConfirm = onEdit,
                 )
+            } else {
+                GlassDialogButton(
+                    onClick = onDismiss,
+                    role = GlassDialogButtonRole.Normal,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_close),
+                        style = MiuixTheme.textStyles.button,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }

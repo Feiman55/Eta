@@ -56,9 +56,11 @@ internal fun SkillSwitchRow(
     enabled: Boolean,
     onToggle: (Boolean) -> Unit,
     onDelete: (() -> Unit)? = null,
+    onSaved: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var showDescription by remember(skill.id) { mutableStateOf(false) }
+    var showEdit by remember(skill.id) { mutableStateOf(false) }
     val description = skill.description.ifBlank { stringResource(R.string.skills_no_description) }
     var shownDescription by remember(skill.id) { mutableStateOf(description) }
     LaunchedEffect(showDescription, skill.id, description) {
@@ -177,5 +179,25 @@ internal fun SkillSwitchRow(
         title = skill.name,
         description = shownDescription,
         onDismiss = { showDescription = false },
+        onEdit = if (onSaved != null) {
+            {
+                showDescription = false
+                showEdit = true
+            }
+        } else {
+            null
+        },
     )
+    if (onSaved != null) {
+        SkillEditDialog(
+            show = showEdit,
+            skillId = skill.id,
+            title = skill.name,
+            onDismiss = { showEdit = false },
+            onSaved = {
+                showEdit = false
+                onSaved()
+            },
+        )
+    }
 }

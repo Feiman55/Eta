@@ -212,6 +212,7 @@ fun AgentSkillsScreen(
                                     onAction(AgentSkillsAction.ToggleSkill(skill.id, enabled))
                                 },
                                 onDelete = { deleteTarget = skill },
+                                onSaved = { onAction(AgentSkillsAction.RefreshSkills) },
                             )
                         }
                     }
