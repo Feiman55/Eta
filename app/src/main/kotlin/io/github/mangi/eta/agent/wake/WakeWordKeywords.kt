@@ -57,6 +57,9 @@ internal object WakeWordKeywords {
     /** 命中加权。 */
     const val BOOST = 1.5f
 
+    /** [Eta-Fork] 纯聊词加权：高于全能词，避免共享「你好」前缀时被全能词抢先命中。 */
+    const val PURE_CHAT_BOOST = 2.0f
+
     /** 读取模型词表（tokens.txt）中的全部 token。 */
     fun loadVocabulary(dir: File): Set<String> {
         val tokensFile = File(dir, "tokens.txt")
@@ -84,7 +87,17 @@ internal object WakeWordKeywords {
         return keywords.filter { isSupported(vocab, it) }.take(MAX_KEYWORDS)
     }
 
-    /** 生成 keywords.txt 内容：每行 `tokens :boost`。 */
+    /**
+     * 生成 keywords.txt 内容：每行 `tokens :boost @index`。
+     *
+     * - `@index` 让 native 直接回传配置行号，命中归属按序号精确反查，
+     *   彻底避免 token 串归一化差异导致「回退到首词（全能）」；
+     * - 纯聊词给更高 boost，在「你好瓦力 / 你好小爱」共享「你好」前缀的
+     *   context graph 分叉处占优，减少被全能词抢先触发。
+     */
     fun keywordsFileContent(keywords: List<Keyword>): String =
-        keywords.joinToString("\n") { "${it.tokens} :$BOOST" }
+        keywords.mapIndexed { index, keyword ->
+            val boost = if (keyword.profile == AgentToolProfile.PURE_CHAT) PURE_CHAT_BOOST else BOOST
+            "${keyword.tokens} :$boost @$index"
+        }.joinToString("\n")
 }

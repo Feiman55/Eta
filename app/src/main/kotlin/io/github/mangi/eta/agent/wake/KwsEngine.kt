@@ -21,6 +21,9 @@ internal class KwsEngine(private val context: Context) {
     private var stream: OnlineStream? = null
     /** 本次引擎实际加载的唤醒词（含档位），命中时直接返回对应条目，避免字符串反查失配。 */
     private var activeKeywords: List<WakeWordKeywords.Keyword> = emptyList()
+    /** [Eta-Fork][临时诊断] native 原始回传（@index 为行号，旧格式为拼音 token 串）。 */
+    var lastNativeKeyword: String = ""
+        private set
 
     /** 加载模型并创建流；失败返回 false（不会让进程崩溃）。 */
     fun start(): Boolean {
@@ -63,7 +66,7 @@ internal class KwsEngine(private val context: Context) {
                     tokens = tokens.absolutePath,
                     modelType = "zipformer2",
                 ),
-                maxActivePaths = 4,
+                maxActivePaths = 8,
                 keywordsFile = keywordsFile.absolutePath,
                 keywordsScore = WakeWordKeywords.BOOST,
                 keywordsThreshold = WakeWordKeywords.THRESHOLD,
@@ -95,15 +98,19 @@ internal class KwsEngine(private val context: Context) {
                 val result = engine.getResult(s)
                 if (result.keyword.isNotEmpty()) {
                     engine.reset(s)
-                    val normalized = WakeWordKeywords.normalize(result.keyword)
-                    val matched = activeKeywords.firstOrNull {
-                        WakeWordKeywords.normalize(it.tokens) == normalized
-                    }
+                    val raw = result.keyword.trim()
+                    lastNativeKeyword = raw
+                    // [Eta-Fork] keywords.txt 每行带 @index，native 直接回传配置行号，
+                    // 按序号精确反查词条与档位；兼容无 @index 的旧 token 串格式。
+                    val matched = raw.toIntOrNull()?.let { activeKeywords.getOrNull(it) }
+                        ?: activeKeywords.firstOrNull {
+                            WakeWordKeywords.normalize(it.tokens) == WakeWordKeywords.normalize(raw)
+                        }
                     // [Eta-Fork] 宁可档位回退也不能丢命中：native 返回的关键词串若与配置存在细微差异，
                     // 仍按首词触发唤醒（默认全能），避免语音完全无响应。
                     if (matched == null) {
                         AndroidAgentLogger.warn(
-                            "WakeWord: keyword '$normalized' not in active list, fallback to first",
+                            "WakeWord: keyword '$raw' not in active list, fallback to first",
                         )
                     }
                     return matched ?: activeKeywords.firstOrNull()
@@ -122,6 +129,7 @@ internal class KwsEngine(private val context: Context) {
         stream = null
         spotter = null
         activeKeywords = emptyList()
+        lastNativeKeyword = ""
     }
 
     companion object {

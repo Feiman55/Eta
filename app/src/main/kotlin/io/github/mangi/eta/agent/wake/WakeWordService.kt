@@ -158,7 +158,7 @@ class WakeWordService : android.app.Service() {
                         AndroidAgentLogger.info(
                             "WakeWord: hit '${keyword.text}' profile=${keyword.profile.wireValue}",
                         )
-                        onWakeWord(keyword)
+                        onWakeWord(keyword, kws.lastNativeKeyword)
                     }
                 }
             } finally {
@@ -175,14 +175,15 @@ class WakeWordService : android.app.Service() {
      * 桥让应用获得可见 Activity，浮层才能合法启动 microphone 前台服务；
      * 桥自身延迟 1 秒结束，确保前台服务已建立。
      */
-    private fun onWakeWord(keyword: WakeWordKeywords.Keyword) {
+    private fun onWakeWord(keyword: WakeWordKeywords.Keyword, raw: String = "") {
         paused = true
         // [Eta-Fork] 命中词自带档位，直接写入 :voice -> 主进程的一次性交接文件
         WakeWordProfileState.setForHandoff(this, keyword.profile)
-        // [Eta-Fork][临时诊断] 记录命中词与档位
+        // [Eta-Fork][临时诊断] 记录命中词、档位与 native 原始回传（@index）
         WakeWordDiagnostics.reset(
             this,
-            "hit '${keyword.text}' tokens=${keyword.tokens} profile=${keyword.profile.wireValue}",
+            "hit '${keyword.text}' tokens=${keyword.tokens} " +
+                "profile=${keyword.profile.wireValue} raw=$raw",
         )
 
         // [Eta-Fork] 播放唤醒确认音：仅在语音唤醒命中时执行；
