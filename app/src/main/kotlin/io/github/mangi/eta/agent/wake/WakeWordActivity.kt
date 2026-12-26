@@ -2,6 +2,8 @@ package io.github.mangi.eta.agent.wake
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
@@ -16,8 +18,10 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.model.AgentToolProfile
+import io.github.mangi.eta.core.CrashLogStore
 import java.util.concurrent.Executors
 
 /**
@@ -44,6 +48,7 @@ class WakeWordActivity : Activity() {
     private lateinit var allModeButton: Button
     private lateinit var pureChatModeButton: Button
     private lateinit var diagnosticsText: TextView
+    private lateinit var crashLogText: TextView
 
     private var selectedProfile: AgentToolProfile = AgentToolProfile.ALL
 
@@ -203,6 +208,19 @@ class WakeWordActivity : Activity() {
             setPadding(0, dp(4), 0, dp(8))
         }
         root.addView(diagnosticsText)
+
+        // [Eta-Fork] 崩溃/异常日志落盘入口：显示最近一份摘要与路径，点击复制完整诊断文本
+        root.addView(TextView(this).apply {
+            text = "崩溃日志（最近一次）"
+            textSize = 14f
+            setPadding(0, dp(14), 0, dp(4))
+        })
+        crashLogText = TextView(this).apply {
+            textSize = 12f
+            setPadding(0, dp(4), 0, dp(8))
+            setOnClickListener { copyCrashLog() }
+        }
+        root.addView(crashLogText)
 
         setContentView(ScrollView(this).apply { addView(root) })
         // [Eta-Fork] 一次性升级迁移，仅此一处与开监听入口执行，不影响后续用户自定义词
@@ -424,6 +442,19 @@ class WakeWordActivity : Activity() {
 
         refreshKeywordsList()
         diagnosticsText.text = WakeWordDiagnostics.read(this).ifBlank { "（暂无唤醒记录）" }
+        val report = CrashLogStore.lastReport(this)
+        crashLogText.text = if (report == null) {
+            "（暂无崩溃记录）"
+        } else {
+            "${report.headline}\n${report.displayPath}\n（点击复制完整诊断日志）"
+        }
+    }
+
+    private fun copyCrashLog() {
+        val text = CrashLogStore.diagnosticBundleText(this)
+        getSystemService(ClipboardManager::class.java)
+            ?.setPrimaryClip(ClipData.newPlainText("Eta Crash Diagnostic", text))
+        Toast.makeText(this, "已复制诊断日志", Toast.LENGTH_SHORT).show()
     }
 
     private fun refreshKeywordsList() {

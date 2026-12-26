@@ -10,6 +10,7 @@ import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
 import io.github.mangi.eta.agent.mcp.server.McpServerHostSettingsRepository
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AppStrings
+import io.github.mangi.eta.core.CrashLogStore
 import java.util.concurrent.CopyOnWriteArraySet
 
 /**
@@ -30,11 +31,15 @@ class EtaApp : Application(), XposedServiceHelper.OnServiceListener {
 
     override fun onCreate() {
         super.onCreate()
+        // [Eta-Fork] 越早安装越好，覆盖主进程与 :voice / :recognition 等辅助进程
+        CrashLogStore.install(this)
         AppStrings.init(this)
         Prefs.initLocal(this)
         if (!AppProcessPolicy.shouldInitializeFullRuntime(Application.getProcessName(), packageName)) {
             return
         }
+        // [Eta-Fork] 补录 Java handler 覆盖不到的原生崩溃 / ANR / 低内存退出
+        CrashLogStore.checkSystemExitCrash(this)
         container = AppContainer(this).also(AppContainer::initialize)
         McpServerHostSettingsRepository.init(this)
         XposedServiceHelper.registerListener(this)

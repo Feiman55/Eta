@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.wake
 
 import android.content.Context
+import io.github.mangi.eta.core.CrashLogStore
 import java.io.File
 
 /**
@@ -17,10 +18,12 @@ internal object WakeWordDiagnostics {
 
     /** 命中唤醒词时开始新一轮记录。 */
     fun reset(context: Context, line: String) {
+        CrashLogStore.recordBreadcrumb("WAKE", line)
         runCatching { file(context).writeText(line.trim() + "\n") }
     }
 
     fun append(context: Context, line: String) {
+        CrashLogStore.recordBreadcrumb("WAKE", line)
         runCatching {
             val target = file(context)
             val existing = if (target.exists()) {
