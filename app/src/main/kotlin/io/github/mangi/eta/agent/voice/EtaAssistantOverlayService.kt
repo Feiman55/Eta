@@ -252,9 +252,14 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                 continuousDialogue = intent.getBooleanExtra(EXTRA_CONTINUOUS_DIALOGUE, false)
                 // [Eta-Fork] 优先用 Intent extra；系统未透传 showSession args 时回退到 :voice 写的一次性交接文件
                 val handoff = io.github.mangi.eta.agent.wake.WakeWordProfileState.takeHandoff(applicationContext)
-                wakeToolProfile = intent.getStringExtra(EXTRA_TOOL_PROFILE)
+                val extraProfile = intent.getStringExtra(EXTRA_TOOL_PROFILE)
+                wakeToolProfile = extraProfile
                     ?.let { AgentToolProfile.fromWireValue(it) }
                     ?: handoff
+                AndroidAgentLogger.info(
+                    "WakeWord: overlay profile=${wakeToolProfile.wireValue} " +
+                        "extra=$extraProfile handoff=${handoff.wireValue}",
+                )
                 continuousEmptyRounds = 0
                 showEntry(intent.getStringExtra(EXTRA_SCREEN_CONTEXT_ID))
             }

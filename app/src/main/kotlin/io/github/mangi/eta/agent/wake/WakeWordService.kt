@@ -194,6 +194,9 @@ class WakeWordService : android.app.Service() {
         val keyguardLocked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
         val intent = Intent(this, EtaVoiceAssistBridgeActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // [Eta-Fork] 档位随启动桥的 Intent 真实跨进程传递（:voice -> 主进程），
+            // 不依赖主进程读取 :voice 的静态态，也不依赖交接文件的时序
+            putExtra(EtaVoiceAssistBridgeActivity.EXTRA_TOOL_PROFILE, keyword.profile.wireValue)
             if (keyguardLocked) {
                 putExtra(EtaVoiceAssistBridgeActivity.EXTRA_KEEP_UNTIL_DISMISS, true)
             }
@@ -201,13 +204,13 @@ class WakeWordService : android.app.Service() {
         runCatching { startActivity(intent) }
             .onFailure {
                 AndroidAgentLogger.error("WakeWord: bridge launch failed, fallback to overlay", it)
-                // [Eta-Fork] 回退浮层时同样启用连续对话
+                // [Eta-Fork] 回退浮层时同样启用连续对话与唤醒档位
                 runCatching {
                     EtaAssistantOverlayService.show(
                         this,
                         null,
                         continuousDialogue = true,
-                        toolProfile = WakeWordProfileState.current(),
+                        toolProfile = keyword.profile,
                     )
                 }
             }

@@ -10,7 +10,8 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
 import android.app.PendingIntent
-import io.github.mangi.eta.agent.wake.WakeWordProfileState
+import io.github.mangi.eta.agent.model.AgentToolProfile
+import io.github.mangi.eta.core.AndroidAgentLogger
 
 /**
  * 瞬时桥接 Activity。
@@ -37,15 +38,22 @@ class EtaVoiceAssistBridgeActivity : Activity() {
         // 仅为麦克风前台服务提供「可见 Activity」身份。此时会话与浮窗已存在，
         // 绝不能重新 requestSession/show，否则会清空会话历史、起新会话。
         if (!isReattachIntent(intent)) {
+            // [Eta-Fork] 从 :voice 启动桥的 Intent 读取档位；快捷开关等未传时保持全能。
+            // 绝不能读 WakeWordProfileState.current()：那是 :voice 进程的静态态，主进程永远为 ALL，
+            // 会把唤醒档位以 EXTRA_TOOL_PROFILE="all" 显式覆盖掉。
+            val profile = intent?.getStringExtra(EXTRA_TOOL_PROFILE)
+                ?.let { AgentToolProfile.fromWireValue(it) }
+                ?: AgentToolProfile.ALL
+            AndroidAgentLogger.info("WakeWord: bridge profile=${profile.wireValue}")
             // 首选 voice interaction 会话（与长按电源键一致），失败回退浮层，两者都不启动其它界面。
             // [Eta-Fork] 桥仅被语音唤醒与快捷开关使用，两者都需要连续对话，故统一传 true；
             // 长按电源键不经过本 Activity，行为保持原样。
-            if (!EtaVoiceInteractionService.requestSession(WakeWordProfileState.current())) {
+            if (!EtaVoiceInteractionService.requestSession(profile)) {
                 EtaAssistantOverlayService.show(
                     this,
                     null,
                     continuousDialogue = true,
-                    toolProfile = WakeWordProfileState.current(),
+                    toolProfile = profile,
                 )
             }
         }
@@ -124,6 +132,10 @@ class EtaVoiceAssistBridgeActivity : Activity() {
         /** [Eta-Fork] 重拉保活标记：只借用可见 Activity 身份，不重新初始化会话。 */
         const val EXTRA_REATTACH_ONLY =
             "io.github.mangi.eta.extra.BRIDGE_REATTACH_ONLY"
+
+        /** [Eta-Fork] :voice 进程启动桥时随 Intent 传入本次唤醒的工具档位。 */
+        const val EXTRA_TOOL_PROFILE =
+            "io.github.mangi.eta.extra.BRIDGE_TOOL_PROFILE"
 
         /**
          * [Eta-Fork] 连续对话经过 GUI 操作后重拉桥，供麦克风前台服务取得可见 Activity。
