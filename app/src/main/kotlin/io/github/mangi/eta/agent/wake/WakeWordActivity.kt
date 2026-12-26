@@ -209,9 +209,9 @@ class WakeWordActivity : Activity() {
         }
         root.addView(diagnosticsText)
 
-        // [Eta-Fork] 崩溃/异常日志落盘入口：显示最近一份摘要与路径，点击复制完整诊断文本
+        // [Eta-Fork] 诊断日志入口：显示最近崩溃摘要与路径，点击复制崩溃 + 常驻运行日志
         root.addView(TextView(this).apply {
-            text = "崩溃日志（最近一次）"
+            text = "诊断日志（点按复制）"
             textSize = 14f
             setPadding(0, dp(14), 0, dp(4))
         })
@@ -444,9 +444,9 @@ class WakeWordActivity : Activity() {
         diagnosticsText.text = WakeWordDiagnostics.read(this).ifBlank { "（暂无唤醒记录）" }
         val report = CrashLogStore.lastReport(this)
         crashLogText.text = if (report == null) {
-            "（暂无崩溃记录）"
+            "（无崩溃记录，仍可复制运行日志）"
         } else {
-            "${report.headline}\n${report.displayPath}\n（点击复制完整诊断日志）"
+            "${report.headline}\n${report.displayPath}\n（点按复制完整诊断日志）"
         }
     }
 

@@ -618,6 +618,9 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             val config = AgentModelClient.loadConfig().copy(
                 toolProfile = wakeToolProfile.wireValue,
             )
+            AndroidAgentLogger.info(
+                "WakeWord: run request profile=${wakeToolProfile.wireValue} fromSpeech=$fromSpeech",
+            )
             // [Eta-Fork] 纯聊档位同步落到归档会话：聊天页打开该对话框时显示「纯聊」并沿用，
             // 不触碰「新对话默认档位」与其它会话；快捷开关/电源键入口为全能无需写入
             if (wakeToolProfile == io.github.mangi.eta.agent.model.AgentToolProfile.PURE_CHAT) {

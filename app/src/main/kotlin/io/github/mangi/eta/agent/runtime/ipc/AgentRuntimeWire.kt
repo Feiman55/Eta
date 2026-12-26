@@ -16,6 +16,7 @@ import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
 import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
 import io.github.mangi.eta.config.Prefs
+import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.data.model.CustomBody
 import io.github.mangi.eta.data.model.CustomHeader
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
@@ -383,6 +384,7 @@ internal object AgentRuntimeWire {
         putBoolean(KEY_DEVICE_SENSITIVE_ACTION_TOOLS, request.config.deviceSensitiveActionTools)
         putBoolean(KEY_SUBAGENT_TOOLS, request.config.subagentTools)
         putString(KEY_TOOL_PROFILE, request.config.toolProfile)
+        AndroidAgentLogger.info("RuntimeWire: send tool_profile=${request.config.toolProfile}")
         putBoolean(KEY_THINKING_ENABLED, request.config.effectiveReasoningEffort.enablesReasoning)
         putString(KEY_REASONING_EFFORT, request.config.effectiveReasoningEffort.wireValue)
         request.config.reasoningCapabilities?.let {

@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.model
 
 import io.github.mangi.eta.config.Prefs
+import io.github.mangi.eta.core.AndroidAgentLogger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,6 +42,9 @@ internal object AgentToolProfileStore {
         if (profile == AgentToolProfile.ALL) return
         persistProfiles(LinkedHashMap(_profiles.value).apply { put(conversationId, profile) })
         if (_activeConversationId.value == conversationId) _activeProfile.value = profile
+        AndroidAgentLogger.info(
+            "ToolProfile: bind conversation=${conversationId.take(48)} profile=${profile.wireValue}",
+        )
     }
 
     fun select(profile: AgentToolProfile) {
@@ -54,6 +58,9 @@ internal object AgentToolProfileStore {
             _defaultProfile.value = profile
         }
         _activeProfile.value = profile
+        AndroidAgentLogger.info(
+            "ToolProfile: select profile=${profile.wireValue} conversation=${conversationId?.take(48) ?: "new"}",
+        )
     }
 
     private fun persistProfiles(updated: LinkedHashMap<String, AgentToolProfile>) {

@@ -24,6 +24,7 @@ internal object AndroidAgentLogger : AgentLogger {
 
     override fun info(message: String) {
         Log.i(ModuleConfig.TAG, message)
+        CrashLogStore.recordBreadcrumb("INFO", message)
     }
 
     override fun warn(message: String) {

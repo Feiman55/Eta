@@ -9,6 +9,7 @@ import io.github.mangi.eta.agent.memory.AgentMemoryContext
 import io.github.mangi.eta.agent.skill.SkillContext
 import io.github.mangi.eta.agent.roleplay.RoleplayRunContext
 import io.github.mangi.eta.config.Prefs
+import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
 import io.github.mangi.eta.agent.tool.AgentToolRequirements
@@ -159,6 +160,7 @@ internal object AgentModelClient {
                 disabledTools = Prefs.disabledTools(),
                 toolProfile = activeProfile,
             )
+            AndroidAgentLogger.info("ModelClient: resolve tools tool_profile=${activeProfile.wireValue}")
             for (index in 0 until additionalTools.length()) {
                 tools.put(additionalTools.opt(index))
             }

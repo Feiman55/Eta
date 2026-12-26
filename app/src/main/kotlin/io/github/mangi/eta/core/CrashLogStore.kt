@@ -17,16 +17,23 @@ import java.util.Locale
  * [Eta-Fork] 本地崩溃/异常日志落盘与运行面包屑。
  *
  * logcat 环形缓冲只有 256 KiB，真机排查时往往已被冲掉；这里在每个进程
- * 捕获未处理异常并落盘，同时把 [AndroidAgentLogger] 的 warn/error 收集成
- * 环形面包屑，随崩溃报告一起保存。报告同时写入内部与外部 files 目录，
- * 最多保留 10 份，敏感字段统一脱敏，不联网、不改原有崩溃处理语义。
+ * 捕获未处理异常并落盘，同时把 [AndroidAgentLogger] 的 info/warn/error
+ * 收集成事件驱动刷盘的滚动运行日志（每进程硬上限 128 KiB，无定时器、
+ * 无后台线程、无无限增长文件），随崩溃报告一起保存。报告同时写入内部与
+ * 外部 files 目录，最多保留 10 份，敏感字段统一脱敏，不联网、不改原有崩溃处理语义。
  */
 internal object CrashLogStore {
 
     private const val CRASH_DIR = "crash_reports"
+    private const val BREADCRUMB_DIR = "run_logs"
     private const val MAX_REPORT_FILES = 10
     private const val MAX_BREADCRUMBS = 200
     private const val MAX_BREADCRUMB_LENGTH = 260
+    /** 每进程滚动日志硬上限 128 KiB，超限按行丢弃最旧内容，文件永不持续增长。 */
+    private const val MAX_DISK_LOG_BYTES = 128 * 1024
+    /** 事件驱动批量刷盘：无定时器、无后台线程，攒够条数且过了最小间隔才写一次。 */
+    private const val FLUSH_BATCH = 16
+    private const val FLUSH_MIN_INTERVAL_MS = 200L
     private const val MAX_EXIT_TRACE_BYTES = 16 * 1024
     private const val GUARD_PREFS = "eta_crash_log_guard"
     private const val KEY_LAST_EXIT_REASON_TS = "last_exit_reason_ts"
@@ -35,8 +42,16 @@ internal object CrashLogStore {
     @Volatile
     private var installed = false
 
+    @Volatile
+    private var processTag = "main"
+
+    @Volatile
+    private var appContextRef: Context? = null
+
     private val breadcrumbLock = Any()
     private val breadcrumbs = ArrayDeque<String>(MAX_BREADCRUMBS)
+    private val pendingLines = ArrayList<String>(FLUSH_BATCH)
+    private var lastFlushMs = 0L
     private val timestampFormat = object : ThreadLocal<SimpleDateFormat>() {
         override fun initialValue(): SimpleDateFormat =
             SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
@@ -48,11 +63,14 @@ internal object CrashLogStore {
             if (installed) return
             installed = true
             val appContext = application.applicationContext
+            appContextRef = appContext
             val processName = runCatching { Application.getProcessName() }
                 .getOrDefault(appContext.packageName)
+            processTag = processName.substringAfter(':', "main").ifBlank { "main" }
             val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
                 runCatching {
+                    flushNow()
                     persistCrash(appContext, processName, thread, throwable)
                 }
                 if (previousHandler != null) {
@@ -71,7 +89,43 @@ internal object CrashLogStore {
         synchronized(breadcrumbLock) {
             if (breadcrumbs.size >= MAX_BREADCRUMBS) breadcrumbs.removeFirst()
             breadcrumbs.addLast(entry)
+            pendingLines.add(entry)
+            val now = System.currentTimeMillis()
+            if (pendingLines.size >= FLUSH_BATCH && now - lastFlushMs >= FLUSH_MIN_INTERVAL_MS) {
+                flushLocked()
+            }
         }
+    }
+
+    /** 立即落盘待写日志：仅在崩溃捕获与导出诊断时调用，无常驻定时器。 */
+    fun flushNow() {
+        synchronized(breadcrumbLock) { flushLocked() }
+    }
+
+    private fun flushLocked() {
+        if (pendingLines.isEmpty()) return
+        val ctx = appContextRef ?: return
+        val batch = pendingLines.joinToString("\n") + "\n"
+        pendingLines.clear()
+        lastFlushMs = System.currentTimeMillis()
+        runCatching {
+            val target = File(breadcrumbDir(ctx), "breadcrumbs_$processTag.txt")
+            target.appendText(batch, Charsets.UTF_8)
+            trimDiskLog(target)
+        }
+    }
+
+    private fun trimDiskLog(target: File) {
+        if (target.length() <= MAX_DISK_LOG_BYTES) return
+        var kept = runCatching { target.readLines(Charsets.UTF_8) }.getOrNull()
+            ?.takeLast(MAX_BREADCRUMBS * 2)
+            .orEmpty()
+        var text = kept.joinToString("\n") + "\n"
+        while (text.toByteArray(Charsets.UTF_8).size > MAX_DISK_LOG_BYTES && kept.isNotEmpty()) {
+            kept = kept.drop(kept.size / 4 + 1)
+            text = kept.joinToString("\n") + "\n"
+        }
+        runCatching { target.writeText(text, Charsets.UTF_8) }
     }
 
     /** 检查系统记录的原生崩溃 / ANR / 低内存杀进程，补充 Java handler 覆盖不到的异常。 */
@@ -148,6 +202,7 @@ internal object CrashLogStore {
     /** 一键复制给排查用的完整诊断文本：环境 + 最近崩溃 + 运行面包屑。 */
     fun diagnosticBundleText(context: Context): String {
         val appContext = context.applicationContext
+        flushNow()
         val report = lastReport(appContext)
         return buildString {
             append("=== Eta Diagnostic Bundle ===\n")
@@ -210,7 +265,7 @@ internal object CrashLogStore {
     }
 
     private fun appendBreadcrumbs(out: StringBuilder) {
-        val items = synchronized(breadcrumbLock) { breadcrumbs.toList() }
+        val items = collectBreadcrumbs()
         out.append("\n--- Breadcrumbs (").append(items.size).append(") ---\n")
         if (items.isEmpty()) {
             out.append("(empty)\n")
@@ -218,6 +273,33 @@ internal object CrashLogStore {
             items.forEach { out.append(it).append('\n') }
         }
     }
+
+    /** 合并各进程固定上限的滚动日志与当前进程内存缓冲，按时间戳排序保留最新若干条。 */
+    private fun collectBreadcrumbs(): List<String> {
+        val ctx = appContextRef
+        val fromDisk = if (ctx != null) {
+            runCatching {
+                breadcrumbDir(ctx)
+                    .listFiles { f -> f.isFile && f.name.startsWith("breadcrumbs_") && f.name.endsWith(".txt") }
+                    ?.flatMap { file ->
+                        runCatching { file.readLines(Charsets.UTF_8) }.getOrDefault(emptyList())
+                    }
+                    .orEmpty()
+            }.getOrDefault(emptyList())
+        } else emptyList()
+        val inMemory = synchronized(breadcrumbLock) { breadcrumbs.toList() }
+        return (fromDisk + inMemory)
+            .asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+            .sorted()
+            .takeLast(MAX_BREADCRUMBS)
+            .toList()
+    }
+
+    private fun breadcrumbDir(context: Context): File =
+        File(context.filesDir, BREADCRUMB_DIR).apply { mkdirs() }
 
     private fun internalDir(context: Context): File =
         File(context.filesDir, CRASH_DIR).apply { mkdirs() }
@@ -233,15 +315,16 @@ internal object CrashLogStore {
 
     private fun writeReport(context: Context, name: String, content: String) {
         val cleanName = File(name).name
+        val bounded = content.take(MAX_EXIT_TRACE_BYTES * 4)
         runCatching {
             externalDir(context)?.let { dir ->
-                File(dir, cleanName).writeText(content, Charsets.UTF_8)
+                File(dir, cleanName).writeText(bounded, Charsets.UTF_8)
                 prune(dir)
             }
         }
         runCatching {
             val dir = internalDir(context)
-            File(dir, cleanName).writeText(content, Charsets.UTF_8)
+            File(dir, cleanName).writeText(bounded, Charsets.UTF_8)
             prune(dir)
         }
     }
