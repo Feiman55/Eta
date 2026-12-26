@@ -7,6 +7,7 @@ import io.github.mangi.eta.agent.voice.audio.SpeechPcmOutput
 import io.github.mangi.eta.agent.voice.audio.validateSpeechSettings
 import io.github.mangi.eta.agent.voice.tts.SpeechAudioOutput
 import io.github.mangi.eta.agent.voice.tts.SpeechText
+import io.github.mangi.eta.agent.voice.tts.SystemSpeechPlayback
 import io.github.mangi.eta.agent.voice.tts.synthesizeSpeech
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.data.model.SpeechCredentials
@@ -70,14 +71,14 @@ internal class ScreenReadPlayback(
                     settings,
                     SpeechSettingsRepository.credentials(context),
                 )
-                runCatching { validateSpeechSettings(config, secrets, synthesis = true) }
+                val cloudAvailable = runCatching { validateSpeechSettings(config, secrets, synthesis = true) }
                     .onFailure {
-                        AndroidAgentLogger.info("LocalVision screen read: TTS unavailable, record only: ${it.message}")
-                        if (session == generation) finish()
-                        return@launch
-                    }
+                        AndroidAgentLogger.info("LocalVision screen read: cloud TTS unavailable, trying system: ${it.message}")
+                    }.isSuccess
                 while (session == generation && !paused && chunkIndex < chunks.size) {
-                    playChunk(config, secrets, chunks[chunkIndex])
+                    playChunk(config, secrets, chunks[chunkIndex], cloudAvailable) {
+                        session == generation && !paused
+                    }
                     if (session != generation || paused) break
                     chunkIndex++
                 }
@@ -95,7 +96,22 @@ internal class ScreenReadPlayback(
         config: SpeechSettings,
         secrets: SpeechCredentials,
         chunk: String,
+        cloudAvailable: Boolean,
+        isActive: () -> Boolean,
     ) {
+        if (!cloudAvailable || config.tts == TtsProvider.SYSTEM) {
+            val ok = SystemSpeechPlayback.play(
+                context = context,
+                text = chunk,
+                audioUsage = AudioAttributes.USAGE_NOTIFICATION_RINGTONE,
+                contentType = AudioAttributes.CONTENT_TYPE_SONIFICATION,
+                isActive = isActive,
+            )
+            if (!ok) {
+                AndroidAgentLogger.info("LocalVision screen read: system TTS unavailable, record only")
+            }
+            return
+        }
         val player = SpeechPcmOutput(
             audioUsage = AudioAttributes.USAGE_NOTIFICATION_RINGTONE,
             audioStreamType = AudioManager.STREAM_RING,
@@ -150,13 +166,12 @@ internal class ScreenReadPlayback(
                     settings,
                     SpeechSettingsRepository.credentials(context),
                 )
-                runCatching { validateSpeechSettings(config, secrets, synthesis = true) }
-                    .onFailure {
-                        if (session == generation) finish()
-                        return@launch
-                    }
+                val cloudAvailable = runCatching { validateSpeechSettings(config, secrets, synthesis = true) }
+                    .isSuccess
                 while (session == generation && !paused && chunkIndex < chunks.size) {
-                    playChunk(config, secrets, chunks[chunkIndex])
+                    playChunk(config, secrets, chunks[chunkIndex], cloudAvailable) {
+                        session == generation && !paused
+                    }
                     if (session != generation || paused) break
                     chunkIndex++
                 }

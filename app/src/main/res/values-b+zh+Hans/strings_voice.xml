@@ -184,6 +184,8 @@
     <!-- 语音模型目录、OpenAI 兼容、豆包 3.0 音色与账号音色 -->
     <string name="speech_asr_openai">OpenAI 兼容 · 音频转写</string>
     <string name="speech_tts_openai">OpenAI 兼容</string>
+    <string name="speech_tts_system">系统语音</string>
+    <string name="voice_i18n_system_tts_unavailable">未检测到可用的系统语音播报引擎，请在系统「文字转语音」设置中启用</string>
     <string name="speech_asr_model">识别模型</string>
     <string name="speech_model_custom">自定义模型</string>
     <string name="speech_model_custom_summary">手动填写新发布或网关支持的模型标识</string>

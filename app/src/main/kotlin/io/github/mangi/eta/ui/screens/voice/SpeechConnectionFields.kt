@@ -52,6 +52,7 @@ internal fun SpeechConnectionSection(store: SpeechSettingsStore, synthesis: Bool
         TtsProvider.MIMO -> MimoTtsConnectionSection(store)
         TtsProvider.DEEPSEEK -> DeepSeekTtsConnectionSection(store)
         TtsProvider.OPENAI_COMPATIBLE -> OpenAiTtsConnectionSection(store)
+        TtsProvider.SYSTEM -> Unit
     }
 }
 

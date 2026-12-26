@@ -184,6 +184,8 @@
     <!-- Speech model catalog, OpenAI-compatible UI, Doubao 3.0 voices, and account voices -->
     <string name="speech_asr_openai">OpenAI-compatible · Transcription</string>
     <string name="speech_tts_openai">OpenAI-compatible</string>
+    <string name="speech_tts_system">System voice</string>
+    <string name="voice_i18n_system_tts_unavailable">No system text-to-speech engine is available. Enable one in system Text-to-speech settings.</string>
     <string name="speech_asr_model">Recognition model</string>
     <string name="speech_model_custom">Custom model</string>
     <string name="speech_model_custom_summary">Enter a newly released or gateway model ID</string>

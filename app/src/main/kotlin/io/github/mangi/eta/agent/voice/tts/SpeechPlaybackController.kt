@@ -6,6 +6,7 @@ import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.SpeechCredentials
 import io.github.mangi.eta.data.model.SpeechSettings
+import io.github.mangi.eta.data.model.TtsProvider
 import io.github.mangi.eta.data.repository.SpeechSettingsRepository
 import java.io.Closeable
 import kotlinx.coroutines.CancellationException
@@ -55,6 +56,8 @@ internal class SpeechPlaybackController(
         stop()
         val session = generation
         mutableState.value = SpeechPlaybackState(messageId, loading = true)
+        var fallbackText: String? = null
+        var startedAudio = false
         job = scope.launch(Dispatchers.Main.immediate) {
             try {
                 lease = SpeechAudioLease(context, interruptOnScreenOff) { stop() }.also { it.acquire(playback = false) }
@@ -75,14 +78,39 @@ internal class SpeechPlaybackController(
                         AppStrings.get(R.string.voice_i18n_playback_text_too_long, "正文过长，请选择较短的回答朗读"),
                     )
                 }
-                lease?.requestPlaybackFocus { beforePlayback(); playbackActive = true }
-                val player = createOutput()
-                output = player
-                playChunks(config, secrets, SpeechText.chunks(readable), player) {
+                fallbackText = readable
+                val onFirstAudio = {
+                    startedAudio = true
                     scope.launch(Dispatchers.Main.immediate) {
                         if (session == generation) mutableState.value = SpeechPlaybackState(messageId)
                     }
                 }
+                val isActive = { session == generation }
+                if (config.tts == TtsProvider.SYSTEM) {
+                    lease?.requestPlaybackFocus { beforePlayback(); playbackActive = true }
+                    val ok = SystemSpeechPlayback.play(
+                        context = context,
+                        text = readable,
+                        onFirstAudio = onFirstAudio,
+                        isActive = isActive,
+                    )
+                    if (session == generation) {
+                        if (!ok) {
+                            mutableState.value = SpeechPlaybackState(
+                                error = AppStrings.get(
+                                    R.string.voice_i18n_system_tts_unavailable,
+                                    "未检测到可用的系统语音播报引擎，请在系统「文字转语音」设置中启用",
+                                ),
+                            )
+                        }
+                        stop()
+                    }
+                    return@launch
+                }
+                lease?.requestPlaybackFocus { beforePlayback(); playbackActive = true }
+                val player = createOutput()
+                output = player
+                playChunks(config, secrets, SpeechText.chunks(readable), player, onFirstAudio)
                 player.finish()
                 withTimeout(180_000) { while (!player.drained()) delay(20) }
                 if (session == generation) stop()
@@ -91,6 +119,26 @@ internal class SpeechPlaybackController(
                 if (session == generation) {
                     val failure = error.speechFailure()
                     AndroidAgentLogger.warn("Eta speech playback failed: code=${failure.code} type=${error.javaClass.simpleName}")
+                    val candidate = fallbackText
+                    if (candidate != null && !startedAudio) {
+                        val ok = runCatching {
+                            SystemSpeechPlayback.play(
+                                context = context,
+                                text = candidate,
+                                onFirstAudio = {
+                                    scope.launch(Dispatchers.Main.immediate) {
+                                        if (session == generation) mutableState.value = SpeechPlaybackState(messageId)
+                                    }
+                                },
+                                isActive = { session == generation },
+                            )
+                        }.getOrDefault(false)
+                        if (ok) {
+                            AndroidAgentLogger.info("Eta speech playback recovered by system TTS")
+                            if (session == generation) stop()
+                            return@launch
+                        }
+                    }
                     stop()
                     mutableState.value = SpeechPlaybackState(error = failure.userMessage)
                 }

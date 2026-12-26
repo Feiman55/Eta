@@ -184,6 +184,8 @@
     <!-- 語音模型目錄、OpenAI 相容、豆包 3.0 音色與帳號音色 -->
     <string name="speech_asr_openai">OpenAI 相容 · 音訊轉寫</string>
     <string name="speech_tts_openai">OpenAI 相容</string>
+    <string name="speech_tts_system">系統語音</string>
+    <string name="voice_i18n_system_tts_unavailable">未偵測到可用的系統語音播報引擎，請在系統「文字轉語音」設定中啟用</string>
     <string name="speech_asr_model">辨識模型</string>
     <string name="speech_model_custom">自訂模型</string>
     <string name="speech_model_custom_summary">手動填寫新發布或閘道支援的模型識別碼</string>
