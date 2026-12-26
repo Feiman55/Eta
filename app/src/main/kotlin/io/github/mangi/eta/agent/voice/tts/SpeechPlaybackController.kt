@@ -79,11 +79,12 @@ internal class SpeechPlaybackController(
                     )
                 }
                 fallbackText = readable
-                val onFirstAudio = {
+                val onFirstAudio: () -> Unit = {
                     startedAudio = true
                     scope.launch(Dispatchers.Main.immediate) {
                         if (session == generation) mutableState.value = SpeechPlaybackState(messageId)
                     }
+                    Unit
                 }
                 val isActive = { session == generation }
                 if (config.tts == TtsProvider.SYSTEM) {
@@ -129,6 +130,7 @@ internal class SpeechPlaybackController(
                                     scope.launch(Dispatchers.Main.immediate) {
                                         if (session == generation) mutableState.value = SpeechPlaybackState(messageId)
                                     }
+                                    Unit
                                 },
                                 isActive = { session == generation },
                             )
