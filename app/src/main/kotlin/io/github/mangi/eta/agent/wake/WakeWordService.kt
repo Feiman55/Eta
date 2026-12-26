@@ -179,6 +179,11 @@ class WakeWordService : android.app.Service() {
         paused = true
         // [Eta-Fork] 命中词自带档位，直接写入 :voice -> 主进程的一次性交接文件
         WakeWordProfileState.setForHandoff(this, keyword.profile)
+        // [Eta-Fork][临时诊断] 记录命中词与档位
+        WakeWordDiagnostics.reset(
+            this,
+            "hit '${keyword.text}' tokens=${keyword.tokens} profile=${keyword.profile.wireValue}",
+        )
 
         // [Eta-Fork] 播放唤醒确认音：仅在语音唤醒命中时执行；
         // 快捷开关与长按电源键不经过 WakeWordService，因此不会发声。

@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.app.PendingIntent
 import io.github.mangi.eta.agent.model.AgentToolProfile
+import io.github.mangi.eta.agent.wake.WakeWordDiagnostics
 import io.github.mangi.eta.core.AndroidAgentLogger
 
 /**
@@ -45,6 +46,11 @@ class EtaVoiceAssistBridgeActivity : Activity() {
                 ?.let { AgentToolProfile.fromWireValue(it) }
                 ?: AgentToolProfile.ALL
             AndroidAgentLogger.info("WakeWord: bridge profile=${profile.wireValue}")
+            // [Eta-Fork][临时诊断] 记录桥收到的档位
+            WakeWordDiagnostics.append(
+                this,
+                "bridge extra=${intent?.getStringExtra(EXTRA_TOOL_PROFILE)} profile=${profile.wireValue}",
+            )
             // 首选 voice interaction 会话（与长按电源键一致），失败回退浮层，两者都不启动其它界面。
             // [Eta-Fork] 桥仅被语音唤醒与快捷开关使用，两者都需要连续对话，故统一传 true；
             // 长按电源键不经过本 Activity，行为保持原样。

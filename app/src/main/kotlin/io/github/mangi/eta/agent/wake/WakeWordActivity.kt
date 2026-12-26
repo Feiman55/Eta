@@ -43,6 +43,7 @@ class WakeWordActivity : Activity() {
     private lateinit var manualPinyinToggle: Button
     private lateinit var allModeButton: Button
     private lateinit var pureChatModeButton: Button
+    private lateinit var diagnosticsText: TextView
 
     private var selectedProfile: AgentToolProfile = AgentToolProfile.ALL
 
@@ -190,6 +191,18 @@ class WakeWordActivity : Activity() {
             textSize = 12f
             setPadding(0, dp(4), 0, 0)
         })
+
+        // [Eta-Fork][临时诊断] 上次唤醒的三段档位链路，功能验证完成后移除
+        root.addView(TextView(this).apply {
+            text = "上次唤醒诊断（临时）"
+            textSize = 14f
+            setPadding(0, dp(18), 0, dp(4))
+        })
+        diagnosticsText = TextView(this).apply {
+            textSize = 12f
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        root.addView(diagnosticsText)
 
         setContentView(ScrollView(this).apply { addView(root) })
         updateModeButtons()
@@ -408,6 +421,7 @@ class WakeWordActivity : Activity() {
         }
 
         refreshKeywordsList()
+        diagnosticsText.text = WakeWordDiagnostics.read(this).ifBlank { "（暂无唤醒记录）" }
     }
 
     private fun refreshKeywordsList() {

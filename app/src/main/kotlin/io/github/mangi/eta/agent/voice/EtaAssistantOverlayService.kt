@@ -260,6 +260,12 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                     "WakeWord: overlay profile=${wakeToolProfile.wireValue} " +
                         "extra=$extraProfile handoff=${handoff.wireValue}",
                 )
+                // [Eta-Fork][临时诊断] 记录浮层最终档位
+                io.github.mangi.eta.agent.wake.WakeWordDiagnostics.append(
+                    applicationContext,
+                    "overlay extra=$extraProfile handoff=${handoff.wireValue} " +
+                        "profile=${wakeToolProfile.wireValue}",
+                )
                 continuousEmptyRounds = 0
                 showEntry(intent.getStringExtra(EXTRA_SCREEN_CONTEXT_ID))
             }
