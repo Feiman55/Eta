@@ -438,6 +438,7 @@ internal object AgentPromptBuilder {
         val body = buildString {
             appendLine("<available_skills>")
             appendLine("以下为已启用 Skills 索引（仅元信息，正文按需加载）。任务匹配某个 Skill 时，先调用 skills_read 读取其 SKILL.md，正文引用附属文本时再调用 skills_read_resource；不要为了读取 Skill 资源开启终端，也不要凭索引臆测正文细节。")
+            appendLine("照 Skill 执行时每步先依据当前 a11y/OCR 观察核对定位线索与预期变化；不符不得按记忆中的位置点击，须停下按当前页处理并在回复中说明是否走了分支。用户要求把本轮做法固化成技能时，先给出 SKILL.md 预览获确认，再调用 skills_save。")
             installed.forEach { skill ->
                 val capabilities = buildList {
                     if (skill.hasScripts) add("scripts")

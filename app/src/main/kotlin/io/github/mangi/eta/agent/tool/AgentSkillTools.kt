@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.tool
 
+import android.content.Context
+import io.github.mangi.eta.agent.skill.AgentSkillDraft
 import io.github.mangi.eta.agent.skill.GitHubSkillInspection
 import io.github.mangi.eta.agent.skill.GitHubSkillRepository
 import io.github.mangi.eta.agent.skill.GitHubSkillRepositoryParser
@@ -175,6 +177,24 @@ internal class AgentSkillTools(
                 code = result.error.code.name,
                 message = result.error.message,
             )
+        }
+    }
+
+    /** [Eta-Fork] 对话固化：校验、脱敏并有界落盘用户 Skill，任何异常只返回工具错误 JSON。 */
+    fun save(args: JSONObject, context: Context): String {
+        val indexService = skillIndexService
+            ?: return errorResult("SKILLS_UNAVAILABLE", "技能服务未初始化")
+        return when (
+            val result = AgentSkillDraft.save(
+                context = context.applicationContext,
+                indexService = indexService,
+                markdown = args.optString("markdown").orEmpty(),
+                updateOf = args.optString("updateOf").orEmpty().ifBlank { null },
+                baseHash = args.optString("baseHash").orEmpty().ifBlank { null },
+            )
+        ) {
+            is AgentSkillDraft.SaveResult.Success -> AgentSkillDraft.toolSuccess(result)
+            is AgentSkillDraft.SaveResult.Rejected -> AgentSkillDraft.toolError(result)
         }
     }
 

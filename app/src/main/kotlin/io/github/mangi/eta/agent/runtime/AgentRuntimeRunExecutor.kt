@@ -120,6 +120,9 @@ internal class AgentRuntimeRunExecutor(
                     EtaAssistantOverlayService.dismissForForegroundOperation(appContext)
                 },
             )
+            val pureChat = io.github.mangi.eta.agent.model.AgentToolProfile.fromWireValue(
+                request.config.toolProfile,
+            ) == io.github.mangi.eta.agent.model.AgentToolProfile.PURE_CHAT
             val skillIndexService = SkillRuntime.createIndexService(appContext)
             val skillLoader = SkillRuntime.createLoader(appContext)
             val skillResourceReader = SkillRuntime.createResourceReader(appContext)
@@ -129,10 +132,15 @@ internal class AgentRuntimeRunExecutor(
                 baseClient = AgentHttpClient.client,
                 sharedCache = PublicGitHubSkillSource.processCache,
             )
-            val skillContext = SkillContext(
-                installedSkills = skillIndexService.listInstalledSkills()
-                    .filter { SkillCompatibilityChecker.evaluate(it).available },
-            )
+            // [Eta-Fork] 纯聊档位不注入技能索引与技能提示词，保持纯聊上下文不膨胀
+            val skillContext = if (pureChat) {
+                SkillContext.EMPTY
+            } else {
+                SkillContext(
+                    installedSkills = skillIndexService.listInstalledSkills()
+                        .filter { SkillCompatibilityChecker.evaluate(it).available },
+                )
+            }
             val memoryEnabled = runBlocking { AgentMemoryRepository.isEnabled() }
             val uiPayload = request.handoff
                 ?.takeIf { it.source == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE }
@@ -174,9 +182,6 @@ internal class AgentRuntimeRunExecutor(
                     runBlocking { AgentMemoryRepository.isEnabled() }
                 }
             }
-            val pureChat = io.github.mangi.eta.agent.model.AgentToolProfile.fromWireValue(
-                request.config.toolProfile,
-            ) == io.github.mangi.eta.agent.model.AgentToolProfile.PURE_CHAT
             val memoryContext = if (memoryEnabled && !pureChat) {
                 runCatching {
                     ConversationMemoryPins.contextFor(

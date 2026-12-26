@@ -382,6 +382,7 @@ internal class AgentLocalTools(
                 "skills_list" -> textResult(skillTools.list(args))
                 "skills_read" -> textResult(skillTools.read(args))
                 "skills_read_resource" -> textResult(skillTools.readResource(args))
+                "skills_save" -> textResult(skillTools.save(args, context))
                 "skills_list_curated" -> textResult(skillTools.listCurated())
                 "skills_inspect_github" -> textResult(skillTools.inspectGitHub(args))
                 "skills_install_from_github" -> textResult(skillTools.installFromGitHub(args))

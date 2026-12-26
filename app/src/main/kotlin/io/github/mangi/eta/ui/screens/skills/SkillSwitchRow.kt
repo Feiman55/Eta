@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -15,12 +16,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.skill.SkillRuntime
 import io.github.mangi.eta.ui.components.ItemDescriptionDialog
 import io.github.mangi.eta.ui.components.TopLayer
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
@@ -43,6 +46,9 @@ import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.More
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun SkillSwitchRow(
@@ -51,8 +57,24 @@ internal fun SkillSwitchRow(
     onToggle: (Boolean) -> Unit,
     onDelete: (() -> Unit)? = null,
 ) {
+    val context = LocalContext.current
     var showDescription by remember(skill.id) { mutableStateOf(false) }
     val description = skill.description.ifBlank { stringResource(R.string.skills_no_description) }
+    var shownDescription by remember(skill.id) { mutableStateOf(description) }
+    LaunchedEffect(showDescription, skill.id, description) {
+        if (!showDescription) return@LaunchedEffect
+        shownDescription = withContext(Dispatchers.IO) {
+            runCatching {
+                val entry = SkillRuntime.createIndexService(context).findInstalledSkill(skill.id)
+                val file = entry?.skillFilePath?.let(::File)
+                if (file != null && file.isFile) {
+                    file.readText().take(8_000).trim().ifBlank { description }
+                } else {
+                    description
+                }
+            }.getOrDefault(description)
+        }
+    }
     var showMenu by remember { mutableStateOf(false) }
     val moreAnchor = rememberGlassPopupAnchor()
     val overlayBackdrop = currentGlassOverlayBackdrop()
@@ -153,7 +175,7 @@ internal fun SkillSwitchRow(
     ItemDescriptionDialog(
         show = showDescription,
         title = skill.name,
-        description = description,
+        description = shownDescription,
         onDismiss = { showDescription = false },
     )
 }

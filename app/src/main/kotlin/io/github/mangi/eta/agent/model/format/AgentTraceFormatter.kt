@@ -127,6 +127,7 @@ internal class AgentTraceFormatter {
             "skills_list_curated" -> AppStrings.get(R.string.trace_arg_skills_list_curated, "浏览精选技能")
             "skills_inspect_github" -> AppStrings.get(R.string.trace_arg_skills_inspect_github, "查看技能详情")
             "skills_install_from_github" -> AppStrings.get(R.string.trace_arg_skills_install_from_github, "安装技能")
+            "skills_save" -> "固化技能"
             McpCatalogTools.SEARCH_TOOL -> summarizeQueryArguments(
                 AppStrings.get(R.string.trace_arg_mcp_search_tools, "检索 MCP 工具"),
                 toolCall.argumentsJson,

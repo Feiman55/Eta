@@ -97,6 +97,40 @@ internal object AgentSkillToolCatalog {
                         ),
                 ),
             )
+            .put(
+                AgentToolSchema.function(
+                    name = "skills_save",
+                    description = "把本轮已办成的流程固化为用户 Skill（写入 files/skills/<id>/SKILL.md，下一轮起生效）。仅当用户明确要求保存/固化/记住这套做法时调用，并先给出预览获用户确认。markdown 需含 frontmatter(name/description) 与五小节：## 入口、## 步骤、## 容易出错的地方、## 怎样算办成、## 什么时候停下交给用户；步骤写定位线索与预期变化，不写固定坐标、不写凭据，易变值用 <参数> 占位。更新已有用户技能时传 updateOf，可选 baseHash 防止并发覆盖。",
+                    parameters = JSONObject()
+                        .put("type", "object")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put(
+                                    "markdown",
+                                    JSONObject()
+                                        .put("type", "string")
+                                        .put("maxLength", 4000)
+                                        .put("description", "完整的 SKILL.md 文本，含 frontmatter 与五个必需小节。"),
+                                )
+                                .put(
+                                    "updateOf",
+                                    JSONObject()
+                                        .put("type", "string")
+                                        .put("maxLength", 500)
+                                        .put("description", "可选，要覆盖的已有用户技能 id；不传则新建。"),
+                                )
+                                .put(
+                                    "baseHash",
+                                    JSONObject()
+                                        .put("type", "string")
+                                        .put("maxLength", 64)
+                                        .put("description", "可选，updateOf 对应原 SKILL.md 的 SHA-256 前 12 位。"),
+                                ),
+                        )
+                        .put("required", JSONArray().put("markdown")),
+                ),
+            )
         if (githubDiscovery) appendGitHubDiscoveryTools(tools)
         if (githubInstall) appendGitHubInstallTool(tools)
     }
