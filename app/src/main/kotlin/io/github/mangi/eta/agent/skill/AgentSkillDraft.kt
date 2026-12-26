@@ -88,8 +88,8 @@ internal object AgentSkillDraft {
         }
 
         val parsed = parseFrontmatter(sanitized)
-        val rawName = parsed.frontmatter["name"].orEmpty().trim()
-        val rawDescription = parsed.frontmatter["description"].orEmpty().trim()
+        val rawName = parsed["name"].orEmpty().trim()
+        val rawDescription = parsed["description"].orEmpty().trim()
         if (!NAME_REGEX.matches(rawName) || rawName.length > 60) {
             return reject("INVALID_NAME", "frontmatter 的 name 需为小写字母、数字与连字符（如 dingtalk-checkin）")
         }
@@ -193,8 +193,12 @@ internal object AgentSkillDraft {
         digest.joinToString("") { "%02x".format(it) }
     }.getOrNull()
 
-    private fun parseFrontmatter(markdown: String): ParsedSkillFile =
-        SkillParser.parseSkillFile(markdown)
+    private fun parseFrontmatter(markdown: String): Map<String, String> {
+        if (!markdown.startsWith("---")) return emptyMap()
+        val end = markdown.indexOf("\n---", startIndex = 3)
+        if (end <= 0) return emptyMap()
+        return SkillParser.parseSimpleFrontmatter(markdown.substring(3, end).trim('\n', '\r'))
+    }
 
     private fun normalizeFrontmatter(markdown: String, name: String, description: String): String {
         val body = if (markdown.startsWith("---")) {
