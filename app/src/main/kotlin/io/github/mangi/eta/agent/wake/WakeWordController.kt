@@ -14,6 +14,7 @@ internal object WakeWordController {
     fun setEnabled(context: Context, enabled: Boolean) {
         WakeWordSettings.setEnabled(context, enabled)
         if (enabled) {
+            WakeWordSettings.migrateLegacyIfNeeded(context)
             runCatching { WakeWordService.start(context) }
                 .onFailure { AndroidAgentLogger.error("WakeWord: start service failed", it) }
         } else {

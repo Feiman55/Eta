@@ -205,6 +205,8 @@ class WakeWordActivity : Activity() {
         root.addView(diagnosticsText)
 
         setContentView(ScrollView(this).apply { addView(root) })
+        // [Eta-Fork] 一次性升级迁移，仅此一处与开监听入口执行，不影响后续用户自定义词
+        WakeWordSettings.migrateLegacyIfNeeded(this)
         updateModeButtons()
         refresh()
     }

@@ -101,6 +101,7 @@ internal object KwsModelManager {
             "WakeWord: model installed, supported presets=${supported.size}/${WakeWordKeywords.PRESETS.size}",
         )
         WakeWordSettings.setModelReady(context, true)
+        WakeWordSettings.migrateLegacyIfNeeded(context)
     }
 
     /** 解压 tar.bz2，只保留模型与词表文件。 */

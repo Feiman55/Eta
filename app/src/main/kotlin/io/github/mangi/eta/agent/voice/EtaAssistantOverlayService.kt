@@ -614,10 +614,21 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             val speechConfig = if (fromSpeech) SpeechSettingsRepository.settings() else null
             val screen = capture?.snapshot() ?: EtaAssistantScreenContext.Snapshot()
             val runImages = listOfNotNull(screen.image)
-            // [Eta-Fork] 语音唤醒档位只覆盖本次 RunRequest，不触碰聊天页会话档位存储
+            // [Eta-Fork] 语音唤醒档位覆盖本次 RunRequest
             val config = AgentModelClient.loadConfig().copy(
                 toolProfile = wakeToolProfile.wireValue,
             )
+            // [Eta-Fork] 纯聊档位同步落到归档会话：聊天页打开该对话框时显示「纯聊」并沿用，
+            // 不触碰「新对话默认档位」与其它会话；快捷开关/电源键入口为全能无需写入
+            if (wakeToolProfile == io.github.mangi.eta.agent.model.AgentToolProfile.PURE_CHAT) {
+                val conversationId = io.github.mangi.eta.agent.runtime.AgentConversationIdentity
+                    .archiveConversationId(
+                        io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE,
+                        conversationKey,
+                    )
+                io.github.mangi.eta.agent.model.AgentToolProfileStore
+                    .bindNewConversation(conversationId, wakeToolProfile)
+            }
             val payload = AgentExternalArchivePayload(
                 userText = normalized,
                 conversationKey = conversationKey,

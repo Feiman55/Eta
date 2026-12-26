@@ -38,8 +38,9 @@ internal object WakeWordSettings {
 
     /**
      * 当前启用的唤醒词，每行 `展示文本|拼音token串|档位`。
-     * 以共享文件为唯一真相源；文件不存在时直接返回预置四词，
-     * 避免旧版 SharedPreferences 中两列无档位的配置让所有唤醒词都退化成全能。
+     * 以共享文件为唯一真相源；文件不存在时返回预置四词。
+     * 只读、无副作用：升级迁移由 [migrateLegacyIfNeeded] 单独一次性执行，
+     * 避免用户重新设置「你好伊娃 / 伊娃」时被读取路径误判为老配置而覆盖。
      */
     fun keywords(context: Context): List<WakeWordKeywords.Keyword> {
         val raw = runCatching {
@@ -60,27 +61,37 @@ internal object WakeWordSettings {
                 )
             }
             .toList()
-        if (parsed.isEmpty()) return WakeWordKeywords.PRESETS
+        return parsed.ifEmpty { WakeWordKeywords.PRESETS }
+    }
 
-        // [Eta-Fork] 老配置自愈：
-        // 1) 旧版预置的「伊娃」两词若留在共享文件里，升级后不会自动变成「小爱」；
-        // 2) 若文件里所有词都不在模型词表中，KwsEngine 会启动失败并停服，导致全部唤醒失效。
-        // 这两种情况都自动迁移到当前词表支持的预置词，并覆盖共享文件，保证升级即可唤醒。
+    /**
+     * [Eta-Fork] 一次性升级迁移：仅在主进程调用，标记落共享文件，跨进程立即可见。
+     *
+     * 旧版「伊娃」预置词或全词不在模型词表时，首次迁移到当前预置四词；
+     * 打标后不再触发，用户之后主动添加「你好伊娃 / 伊娃」不会被覆盖。
+     */
+    fun migrateLegacyIfNeeded(context: Context) {
+        val marker = File(context.applicationContext.filesDir, "wake_legacy_migrated.txt")
+        if (marker.exists()) return
         val modelDir = KwsModelManager.dir(context)
         val vocab = runCatching { WakeWordKeywords.loadVocabulary(modelDir) }.getOrDefault(emptySet())
-        val hasLegacyPreset = parsed.any { keyword ->
-            WakeWordKeywords.normalize(keyword.tokens) in LEGACY_PRESET_TOKENS
+        // 模型未装好时词表为空，不迁移也不打标，等模型安装完成后再执行
+        if (vocab.isEmpty()) return
+        val current = keywords(context)
+        val hasLegacyPreset = current.any {
+            WakeWordKeywords.normalize(it.tokens) in LEGACY_PRESET_TOKENS
         }
-        val noneSupported = vocab.isNotEmpty() &&
-            parsed.none { WakeWordKeywords.isSupported(vocab, it) }
+        val noneSupported = current.none { WakeWordKeywords.isSupported(vocab, it) }
         if (hasLegacyPreset || noneSupported) {
             val defaults = WakeWordKeywords.filterSupported(modelDir, WakeWordKeywords.PRESETS)
             if (defaults.isNotEmpty()) {
-                runCatching { keywordsFile(context).writeText(serialize(defaults)) }
-                return defaults
+                setKeywords(context, defaults)
+                io.github.mangi.eta.core.AndroidAgentLogger.info(
+                    "WakeWord: migrated legacy keywords to current presets",
+                )
             }
         }
-        return parsed
+        runCatching { marker.writeText("1\n") }
     }
 
     private val LEGACY_PRESET_TOKENS = setOf(
