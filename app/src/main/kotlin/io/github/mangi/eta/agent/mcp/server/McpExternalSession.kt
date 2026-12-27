@@ -90,7 +90,7 @@ internal class McpExternalSession(
         usedVirtualDisplay = false
         // 之后有 Eta 自身运行接手过手机时，虚拟屏可能仍在其阶段间使用，交由它结束时回收
         if (gui.lastOwnerRunId != runId) return
-        VirtualDisplayController.release(appContext, rootAvailable)
+        VirtualDisplayController.release(appContext, rootAvailable, reason = "mcp_idle")
     }
 
     override fun close() {

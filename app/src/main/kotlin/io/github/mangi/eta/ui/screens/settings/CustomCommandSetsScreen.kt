@@ -204,7 +204,9 @@ internal fun CustomCommandSetsScreen(
                         onClick = {
                             if (launchingPackage != null) return@TextButton
                             scope.launch(Dispatchers.IO) {
-                                runCatching { VirtualDisplayController.release(context) }
+                                runCatching {
+                                    VirtualDisplayController.release(context, reason = "ui_stop_button")
+                                }
                                     .onFailure { error ->
                                         AndroidAgentLogger.warn(
                                             "CUSTOM_CMD_SET release_failed type=${error.javaClass.simpleName}",

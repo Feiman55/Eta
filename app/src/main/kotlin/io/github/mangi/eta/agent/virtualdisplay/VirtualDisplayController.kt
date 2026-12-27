@@ -27,6 +27,7 @@ import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.device.ShizukuAccess
 import io.github.mangi.eta.agent.terminal.ShellProcessSupervisor
 import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.core.ModuleConfig
 import io.github.mangi.eta.core.safeLogType
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -63,6 +64,8 @@ internal object VirtualDisplayController {
     private var displayResources: VirtualDisplaySessionResources? = null
     private var latestFullBitmap: Bitmap? = null
     private var lastUiFrameAtElapsedMs: Long = 0L
+    @Volatile
+    private var lastFrameAtElapsedMs: Long = 0L
     private val mutedPackages = linkedSetOf<String>()
 
     fun isBackendAvailable(rootAvailable: Boolean, lsposedAvailable: Boolean): Boolean =
@@ -105,7 +108,7 @@ internal object VirtualDisplayController {
                         if (sessionState.isCurrent(existing.token)) return existing.displayId
                     }
                 }
-                releaseSession(appContext, rootAvailable, existing.token)
+                releaseSession(appContext, rootAvailable, existing.token, reason = "replace_existing")
             }
             val token = synchronized(lock) { sessionState.begin() }
             // 放在旧会话 releaseSession 之后，避免释放旧屏时误删新手动会话的放行标记。
@@ -132,7 +135,9 @@ internal object VirtualDisplayController {
                         val ownsSession = synchronized(lock) {
                             sessionState.isCurrent(token) && displayResources?.bridge?.process === process
                         }
-                        if (ownsSession) releaseSession(appContext, rootAvailable, token)
+                        if (ownsSession) {
+                            releaseSession(appContext, rootAvailable, token, reason = "bridge_process_died")
+                        }
                     }
                 }
                 val id = rootBridge?.displayId ?: run {
@@ -146,11 +151,13 @@ internal object VirtualDisplayController {
                     override fun onDisplayAdded(displayId: Int) = Unit
                     override fun onDisplayChanged(displayId: Int) {
                         if (displayId == id && !isDisplayUsable(manager, id)) {
-                            releaseSession(appContext, rootAvailable, token)
+                            releaseSession(appContext, rootAvailable, token, reason = "display_not_usable")
                         }
                     }
                     override fun onDisplayRemoved(displayId: Int) {
-                        if (displayId == id) releaseSession(appContext, rootAvailable, token)
+                        if (displayId == id) {
+                            releaseSession(appContext, rootAvailable, token, reason = "display_removed")
+                        }
                     }
                 }
                 manager.registerDisplayListener(listener, handler)
@@ -577,15 +584,28 @@ internal object VirtualDisplayController {
     fun release(
         context: Context? = null,
         rootAvailable: () -> Boolean = { RootAccess.isGranted },
-    ) = releaseSession(context, rootAvailable)
+        reason: String = "unspecified",
+    ) = releaseSession(context, rootAvailable, reason = reason)
 
     private fun releaseSession(
         context: Context?,
         rootAvailable: () -> Boolean,
         expected: VirtualDisplaySessionState.Token? = null,
+        reason: String = "unspecified",
     ) {
-        val resources = synchronized(lock) {
+        val (resources, trace) = synchronized(lock) {
             if (expected != null && !sessionState.isCurrent(expected)) return
+            val active = sessionState.active
+            val now = SystemClock.elapsedRealtime()
+            val sinceFrameMs = if (lastFrameAtElapsedMs > 0L) now - lastFrameAtElapsedMs else -1L
+            val caller = Throwable().stackTrace.firstOrNull { frame ->
+                !(frame.className.startsWith("io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayController") &&
+                    (frame.methodName == "releaseSession" || frame.methodName == "release"))
+            }?.let { "${it.className.substringAfterLast('.')}.${it.methodName}" } ?: "unknown"
+            val traceLine = "VD_RELEASE_TRACE reason=$reason caller=$caller " +
+                "active=${active != null} displayId=${active?.displayId ?: -1} " +
+                "grant=${ManualVirtualDisplayGrant.isActive(ModuleConfig.ETA_PACKAGE)} " +
+                "sinceFrameMs=$sinceFrameMs"
             sessionState.invalidate()
             highFrequencyPreview = false
             mutableSnapshots.value = VirtualDisplaySnapshot.Inactive
@@ -600,8 +620,10 @@ internal object VirtualDisplayController {
             latestFullBitmap?.let { if (!it.isRecycled) it.recycle() }
             latestFullBitmap = null
             lastUiFrameAtElapsedMs = 0L
-            detached
+            lastFrameAtElapsedMs = 0L
+            detached to traceLine
         }
+        AndroidAgentLogger.info(trace)
         if (resources != null) {
             thread(name = "eta-vd-cleanup", isDaemon = true) { resources.close() }
         }
@@ -616,6 +638,7 @@ internal object VirtualDisplayController {
 
         try {
             val now = SystemClock.elapsedRealtime()
+            lastFrameAtElapsedMs = now
             val minIntervalMs = if (highFrequencyPreview) 30L else 160L
             val shouldUpdateUi = now - lastUiFrameAtElapsedMs >= minIntervalMs || latestFullBitmap == null
 
