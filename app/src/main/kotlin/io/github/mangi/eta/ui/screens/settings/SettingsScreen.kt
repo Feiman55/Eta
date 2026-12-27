@@ -549,6 +549,11 @@ private fun SettingsPageContent(
                     history = enhancementHistory,
                 )
                 ArrowPreference(
+                    title = stringResource(R.string.custom_command_sets_title),
+                    summary = stringResource(R.string.custom_command_sets_summary),
+                    onClick = { onNavigate(AppRoute.CustomCommandSets) },
+                )
+                ArrowPreference(
                     title = stringResource(R.string.ui_linux_tool_environment_314d22),
                     onClick = { onNavigate(AppRoute.LinuxEnvironment) },
                     holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.LinuxEnvironment),

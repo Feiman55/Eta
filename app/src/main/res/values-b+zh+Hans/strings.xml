@@ -1758,4 +1758,14 @@
   <string name="compaction_sheet_summary_tokens">摘要 %1$s tok</string>
   <string name="compaction_sheet_empty_legacy">该条历史压缩记录未保存摘要正文。</string>
   <string name="compaction_sheet_footer_note">此摘要已替代较早对话继续发送给模型；原始历史仍保存在本机，可按需检索。</string>
+  <string name="custom_command_sets_title">自定义指令集</string>
+  <string name="custom_command_sets_summary">手动选择应用启动到虚拟屏</string>
+  <string name="custom_command_sets_note">直接启动，不经过大模型，不消耗 token；启动后可在虚拟屏画布上操作。</string>
+  <string name="custom_command_sets_search">应用列表</string>
+  <string name="custom_command_sets_search_hint">搜索应用名称或包名</string>
+  <string name="custom_command_sets_launch">启动到虚拟屏</string>
+  <string name="custom_command_sets_launched">已启动到虚拟屏</string>
+  <string name="custom_command_sets_failed">启动失败，请检查虚拟屏权限</string>
+  <string name="custom_command_sets_empty">没有匹配的应用</string>
+  <string name="custom_command_sets_stop">结束虚拟屏</string>
 </resources>

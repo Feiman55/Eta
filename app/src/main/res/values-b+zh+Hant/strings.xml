@@ -1655,4 +1655,14 @@
   <string name="compaction_sheet_summary_tokens">摘要 %1$s tok</string>
   <string name="compaction_sheet_empty_legacy">此筆歷史壓縮記錄未儲存摘要正文。</string>
   <string name="compaction_sheet_footer_note">此摘要已替代較早對話繼續傳送給模型；原始歷史仍儲存在本機，可按需檢索。</string>
+  <string name="custom_command_sets_title">自訂指令集</string>
+  <string name="custom_command_sets_summary">手動選擇應用程式啟動到虛擬螢幕</string>
+  <string name="custom_command_sets_note">直接啟動，不經過大模型，不消耗 token；啟動後可在虛擬螢幕畫布上操作。</string>
+  <string name="custom_command_sets_search">應用程式列表</string>
+  <string name="custom_command_sets_search_hint">搜尋應用程式名稱或套件名</string>
+  <string name="custom_command_sets_launch">啟動到虛擬螢幕</string>
+  <string name="custom_command_sets_launched">已啟動到虛擬螢幕</string>
+  <string name="custom_command_sets_failed">啟動失敗，請檢查虛擬螢幕權限</string>
+  <string name="custom_command_sets_empty">沒有符合的應用程式</string>
+  <string name="custom_command_sets_stop">結束虛擬螢幕</string>
 </resources>
