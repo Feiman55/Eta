@@ -2,6 +2,7 @@ package io.github.mangi.eta.ui.screens.settings
 
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,8 +31,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.device.ShizukuAccess
+import io.github.mangi.eta.agent.runtime.AgentRuntimeService
 import io.github.mangi.eta.agent.virtualdisplay.ManualVirtualDisplayGrant
 import io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayController
 import io.github.mangi.eta.ui.components.FooterHint
@@ -114,6 +117,12 @@ internal fun CustomCommandSetsScreen(
         if (launchingPackage != null) return@commandLaunch
         launchingPackage = app.packageName
         scope.launch(Dispatchers.IO) {
+            AndroidAgentLogger.info(
+                "CUSTOM_CMD_SET launch_begin root=${RootAccess.isGranted} " +
+                    "shizuku=${ShizukuAccess.isGranted} " +
+                    "a11y=${AgentAccessibilityService.current() != null} " +
+                    "overlayPerm=${Settings.canDrawOverlays(context)}",
+            )
             val launchIntent = Intent(Intent.ACTION_MAIN)
                 .addCategory(Intent.CATEGORY_LAUNCHER)
                 .setClassName(app.packageName, app.activityName)
@@ -136,7 +145,22 @@ internal fun CustomCommandSetsScreen(
                 )
             }.getOrNull()
             if (result != null) {
-                AndroidAgentLogger.info("CUSTOM_CMD_SET launch pkg=${app.packageName} displayId=$result")
+                val snap = VirtualDisplayController.snapshots.value
+                AndroidAgentLogger.info(
+                    "CUSTOM_CMD_SET launch pkg=${app.packageName} displayId=$result " +
+                        "active=${snap.active} controlled=${snap.userControlling} " +
+                        "grant=${ManualVirtualDisplayGrant.isActive(context.packageName)}",
+                )
+                runCatching {
+                    context.startService(
+                        Intent(context, AgentRuntimeService::class.java)
+                            .setAction(AgentRuntimeService.ACTION_SHOW_MANUAL_STAGE),
+                    )
+                }.onFailure { error ->
+                    AndroidAgentLogger.warn(
+                        "CUSTOM_CMD_SET overlay_start_failed type=${error.javaClass.simpleName}",
+                    )
+                }
             }
             withContext(Dispatchers.Main) {
                 launchingPackage = null

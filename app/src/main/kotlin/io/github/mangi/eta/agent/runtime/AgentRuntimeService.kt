@@ -138,8 +138,22 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                     ) {
                         dismissAndStop()
                     } else {
-                        run?.let(::syncActiveRunOverlayVisibility)
-                        publishExecutionState()
+                        // [Eta-Fork] 手动「自定义指令集」没有运行任务，虚拟屏活跃时拉起画布浮层，
+                        // 释放后立即收尾服务，避免无任务常驻。
+                        if (run == null && runs.all().isEmpty()) {
+                            if (snapshot.active) {
+                                AndroidAgentLogger.info(
+                                    "MANUAL_VD_STAGE snapshot active=true displayId=${snapshot.displayId}",
+                                )
+                                mainHandler.post { overlayHost.showManualStage() }
+                            } else {
+                                AndroidAgentLogger.info("MANUAL_VD_STAGE snapshot active=false")
+                                dismissAndStop()
+                            }
+                        } else {
+                            run?.let(::syncActiveRunOverlayVisibility)
+                            publishExecutionState()
+                        }
                     }
                 }
             }
@@ -152,6 +166,17 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_SHOW_MANUAL_STAGE) {
+            AndroidAgentLogger.info(
+                "MANUAL_VD_STAGE start active=${VirtualDisplayController.snapshots.value.active}",
+            )
+            if (VirtualDisplayController.snapshots.value.active) {
+                mainHandler.post { overlayHost.showManualStage() }
+            } else {
+                stopSelf(startId)
+            }
+            return START_NOT_STICKY
+        }
         if (intent?.action != ACTION_KEEP_ALIVE || runs.all().isEmpty()) {
             stopSelf(startId)
         }
@@ -1326,6 +1351,7 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             instance.mainHandler.post { instance.handleEtaUiVisibilityChanged() }
         }
 
+        internal const val ACTION_SHOW_MANUAL_STAGE = "io.github.mangi.eta.agent.runtime.SHOW_MANUAL_STAGE"
         private const val ACTION_KEEP_ALIVE = "io.github.mangi.eta.agent.runtime.KEEP_ALIVE"
         private const val WAKE_LOCK_TAG = "Eta:AgentRun"
         private const val LEGACY_STOPPED_ERROR = "已停止"

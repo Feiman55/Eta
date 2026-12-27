@@ -273,11 +273,27 @@ internal class AgentRuntimeOverlayHost(
         capsuleView?.keepScreenOn = enabled
     }
 
+    /** [Eta-Fork] 手动「自定义指令集」虚拟屏：复用现有画布浮层并默认展开至画布态。 */
+    fun showManualStage() {
+        showAmbient()
+        val attached = capsuleView != null
+        val active = virtualDisplayState.value.active
+        AndroidAgentLogger.info("MANUAL_VD_STAGE show attached=$attached active=$active")
+        if (attached && active) expandCapsule()
+    }
+
     fun showAmbient() {
         if (capsuleView != null) return
         // TYPE_ACCESSIBILITY_OVERLAY 免 SYSTEM_ALERT_WINDOW 权限；仅回退态（无障碍未启用）才需检查
-        if (AgentAccessibilityService.current() == null && !Settings.canDrawOverlays(serviceContext)) return
-        val wm = overlayContext().getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        if (AgentAccessibilityService.current() == null && !Settings.canDrawOverlays(serviceContext)) {
+            AndroidAgentLogger.warn("MANUAL_VD_STAGE overlay_unavailable reason=NO_OVERLAY_PERMISSION")
+            return
+        }
+        val wm = overlayContext().getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+            ?: run {
+                AndroidAgentLogger.warn("MANUAL_VD_STAGE overlay_unavailable reason=NO_WINDOW_MANAGER")
+                return
+            }
         windowManager = wm
 
         val loaded = dockStore.load()
