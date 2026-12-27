@@ -1786,7 +1786,7 @@
   <string name="custom_command_sets_search_hint">Search app name or package</string>
   <string name="custom_command_sets_launch">Launch on virtual display</string>
   <string name="custom_command_sets_launched">Launched on virtual display</string>
-  <string name="custom_command_sets_failed">Launch failed; check virtual display permissions</string>
+  <string name="custom_command_sets_failed">Launch failed; grant Root or Shizuku access and retry</string>
   <string name="custom_command_sets_empty">No matching apps</string>
   <string name="custom_command_sets_stop">Stop virtual display</string>
 </resources>

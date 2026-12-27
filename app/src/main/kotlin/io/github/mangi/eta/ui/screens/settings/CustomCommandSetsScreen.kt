@@ -30,6 +30,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.device.ShizukuAccess
+import io.github.mangi.eta.agent.virtualdisplay.ManualVirtualDisplayGrant
 import io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayController
 import io.github.mangi.eta.ui.components.FooterHint
 import io.github.mangi.eta.ui.components.ScaffoldPage
@@ -121,8 +124,12 @@ internal fun CustomCommandSetsScreen(
                     packageName = app.packageName,
                     appName = app.appName,
                     launchIntent = launchIntent,
+                    rootAvailable = { RootAccess.isGranted || ShizukuAccess.isGranted },
+                    manual = true,
+                    defaultUserControlling = true,
                 )
             }.onFailure { error ->
+                ManualVirtualDisplayGrant.revoke(context)
                 AndroidAgentLogger.warn(
                     "CUSTOM_CMD_SET launch_failed pkg=${app.packageName} " +
                         "type=${error.javaClass.simpleName}",

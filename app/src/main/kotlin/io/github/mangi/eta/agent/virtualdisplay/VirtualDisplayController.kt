@@ -91,6 +91,7 @@ internal object VirtualDisplayController {
     fun ensureVirtualDisplay(
         context: Context,
         rootAvailable: () -> Boolean = { RootAccess.isGranted },
+        manual: Boolean = false,
     ): Int? {
         val appContext = context.applicationContext
         val manager = appContext.getSystemService(DisplayManager::class.java) ?: return null
@@ -107,6 +108,8 @@ internal object VirtualDisplayController {
                 releaseSession(appContext, rootAvailable, existing.token)
             }
             val token = synchronized(lock) { sessionState.begin() }
+            // 放在旧会话 releaseSession 之后，避免释放旧屏时误删新手动会话的放行标记。
+            if (manual) ManualVirtualDisplayGrant.grant(appContext)
             val frameWorker = HandlerThread("eta-virtual-display-frame")
             var reader: ImageReader? = null
             var inProcessDisplay: VirtualDisplay? = null
@@ -221,9 +224,15 @@ internal object VirtualDisplayController {
         launchIntent: Intent,
         rootAvailable: () -> Boolean = { RootAccess.isGranted },
         checkCancellation: () -> Unit = {},
+        manual: Boolean = false,
+        defaultUserControlling: Boolean = false,
     ): Int? {
         checkCancellation()
-        val displayId = ensureVirtualDisplay(context, rootAvailable) ?: return null
+        val displayId = ensureVirtualDisplay(context, rootAvailable, manual = manual)
+        if (displayId == null) {
+            if (manual) ManualVirtualDisplayGrant.revoke(context)
+            return null
+        }
         checkCancellation()
         val appContext = context.applicationContext
         mutePackageAudioFocusIfPossible(appContext, packageName, rootAvailable)
@@ -258,7 +267,10 @@ internal object VirtualDisplayController {
                 }
                 false
             }
-            if (!startedInProcess) return null
+            if (!startedInProcess) {
+                if (manual) ManualVirtualDisplayGrant.revoke(context)
+                return null
+            }
         }
 
         synchronized(lock) {
@@ -271,6 +283,7 @@ internal object VirtualDisplayController {
                 )
             }
         }
+        if (defaultUserControlling) setUserControlling(true)
         return displayId
     }
 
@@ -576,6 +589,7 @@ internal object VirtualDisplayController {
             sessionState.invalidate()
             highFrequencyPreview = false
             mutableSnapshots.value = VirtualDisplaySnapshot.Inactive
+            ManualVirtualDisplayGrant.revoke(context)
             if (context != null && mutedPackages.isNotEmpty()) {
                 restoreMutedPackages(context.applicationContext, rootAvailable)
             } else {

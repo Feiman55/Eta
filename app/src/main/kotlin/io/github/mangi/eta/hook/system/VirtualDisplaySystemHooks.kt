@@ -5,6 +5,7 @@ import android.os.Binder
 import android.view.Display
 import io.github.libxposed.api.XposedModule
 import io.github.mangi.eta.agent.virtualdisplay.CanvasRoutingPolicy
+import io.github.mangi.eta.agent.virtualdisplay.ManualVirtualDisplayGrant
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.hook.support.HookInstallation
 import io.github.mangi.eta.hook.support.HookRegistrar
@@ -28,6 +29,11 @@ internal object VirtualDisplaySystemHooks {
 
     private val activeEtaDisplayCreation = ThreadLocal.withInitial { false }
     private val activeEtaDisplayIds = ConcurrentHashMap.newKeySet<Int>()
+
+    /** 总开关只约束模型自动建屏；手动「自定义指令集」会话活跃时单独放行。 */
+    private fun virtualDisplayPolicyAllows(): Boolean =
+        Prefs.isEnabled(Prefs.Keys.AGENT_VIRTUAL_DISPLAY_ENABLED) ||
+            ManualVirtualDisplayGrant.isActive(ModuleConfig.ETA_PACKAGE)
 
     fun install(
         module: XposedModule,
@@ -80,7 +86,7 @@ internal object VirtualDisplaySystemHooks {
             executable = createMethod,
             description = "DisplayManagerService\$BinderService.createVirtualDisplay",
         ) { chain ->
-            if (!Prefs.isEnabled(Prefs.Keys.AGENT_VIRTUAL_DISPLAY_ENABLED)) {
+            if (!virtualDisplayPolicyAllows()) {
                 return@intercept chain.proceed()
             }
             val args = chain.args.toMutableList()
@@ -222,7 +228,7 @@ internal object VirtualDisplaySystemHooks {
             ) { chain ->
                 val displayId = chain.args.getOrNull(0) as? Int ?: Display.INVALID_DISPLAY
                 if (displayId !in activeEtaDisplayIds ||
-                    !Prefs.isEnabled(Prefs.Keys.AGENT_VIRTUAL_DISPLAY_ENABLED) ||
+                    !virtualDisplayPolicyAllows() ||
                     !isEtaCaller(chain.thisObject)
                 ) {
                     return@intercept chain.proceed()
@@ -252,7 +258,7 @@ internal object VirtualDisplaySystemHooks {
             val allowedTarget = targetDisplayId == Display.DEFAULT_DISPLAY || targetDisplayId in activeEtaDisplayIds
             if (activeEtaDisplayIds.isEmpty() ||
                 !allowedTarget ||
-                !Prefs.isEnabled(Prefs.Keys.AGENT_VIRTUAL_DISPLAY_ENABLED) ||
+                !virtualDisplayPolicyAllows() ||
                 !isEtaCaller(chain.thisObject)
             ) {
                 return@intercept chain.proceed()

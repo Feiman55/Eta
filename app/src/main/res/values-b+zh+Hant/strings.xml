@@ -1662,7 +1662,7 @@
   <string name="custom_command_sets_search_hint">搜尋應用程式名稱或套件名</string>
   <string name="custom_command_sets_launch">啟動到虛擬螢幕</string>
   <string name="custom_command_sets_launched">已啟動到虛擬螢幕</string>
-  <string name="custom_command_sets_failed">啟動失敗，請檢查虛擬螢幕權限</string>
+  <string name="custom_command_sets_failed">啟動失敗，請授予 Root 或 Shizuku 權限後重試</string>
   <string name="custom_command_sets_empty">沒有符合的應用程式</string>
   <string name="custom_command_sets_stop">結束虛擬螢幕</string>
 </resources>
