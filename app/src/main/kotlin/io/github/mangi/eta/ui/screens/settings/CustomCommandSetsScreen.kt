@@ -110,8 +110,8 @@ internal fun CustomCommandSetsScreen(
         }
     }
 
-    val launch: (LaunchableApp) -> Unit = { app ->
-        if (launchingPackage != null) return@launch
+    val launch: (LaunchableApp) -> Unit = commandLaunch@{ app ->
+        if (launchingPackage != null) return@commandLaunch
         launchingPackage = app.packageName
         scope.launch(Dispatchers.IO) {
             val launchIntent = Intent(Intent.ACTION_MAIN)

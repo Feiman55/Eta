@@ -909,5 +909,6 @@ private fun AppRoute.settingsMasterEntry(): AppRoute? = when (this) {
     AppRoute.Terminal,
     AppRoute.Workspace,
     AppRoute.Settings,
+    AppRoute.CustomCommandSets,
     -> null
 }
