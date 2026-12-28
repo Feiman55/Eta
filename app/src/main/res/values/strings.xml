@@ -1795,7 +1795,7 @@
   <string name="macro_section_title">Custom macros</string>
   <string name="macro_start_record">Start recording</string>
   <string name="macro_stop_record">Stop recording</string>
-  <string name="macro_record_hint">Records on the main display only. Taps pass through; stop with the top-left square and save with a name.</string>
+  <string name="macro_record_hint">Tap the round floating button to start recording, then tap it again to stop and save with a name.</string>
   <string name="macro_record_unavailable">Accessibility service is required to record</string>
   <string name="macro_trigger_on">Floating key: on</string>
   <string name="macro_trigger_off">Floating key: off</string>
@@ -1814,4 +1814,6 @@
   <string name="macro_stop_playback">Stop playback</string>
   <string name="macro_play_failed">Playback failed. Check accessibility or virtual display state</string>
   <string name="macro_default_name">Command</string>
+  <string name="macro_cancel_record_fab">Dismiss record button</string>
+  <string name="macro_replay_fab_switch">Replay button</string>
 </resources>

@@ -22,6 +22,8 @@ internal data class MacroStep(
     val x2: Float = 0f,
     val y2: Float = 0f,
     val durationMs: Long = 0L,
+    /** 距上一步结束的真实停顿毫秒，用于回放还原操作节奏；第一步为 0。 */
+    val waitBeforeMs: Long = 0L,
 )
 
 internal data class Macro(
@@ -45,7 +47,7 @@ internal enum class MacroTargetKind {
 internal object MacroStore {
     private const val FILE = "eta_custom_macros"
     private const val KEY_MACROS = "macros"
-    private const val KEY_TRIGGER = "trigger_overlay"
+    private const val KEY_REPLAY_FAB = "replay_fab_macro"
     const val MAX_MACROS = 30
     const val MAX_STEPS = 60
 
@@ -58,8 +60,8 @@ internal object MacroStore {
     private val mutableRecording = MutableStateFlow(false)
     val recording: StateFlow<Boolean> = mutableRecording.asStateFlow()
 
-    private val mutableTriggerEnabled = MutableStateFlow(false)
-    val triggerEnabled: StateFlow<Boolean> = mutableTriggerEnabled.asStateFlow()
+    private val mutableReplayFabMacroId = MutableStateFlow<String?>(null)
+    val replayFabMacroId: StateFlow<String?> = mutableReplayFabMacroId.asStateFlow()
 
     private var loaded = false
 
@@ -72,9 +74,10 @@ internal object MacroStore {
             }.onFailure { error ->
                 AndroidAgentLogger.warn("MACRO_STORE_LOAD_FAILED type=${error.javaClass.simpleName}")
             }.getOrDefault(emptyList())
-            mutableTriggerEnabled.value = prefs.getBoolean(KEY_TRIGGER, false)
+            val replayId = prefs.getString(KEY_REPLAY_FAB, null)
+            mutableReplayFabMacroId.value = if (mutableMacros.value.any { it.id == replayId }) replayId else null
             loaded = true
-            AndroidAgentLogger.info("MACRO_STORE_LOAD count=${mutableMacros.value.size} trigger=${mutableTriggerEnabled.value}")
+            AndroidAgentLogger.info("MACRO_STORE_LOAD count=${mutableMacros.value.size} replayFab=${mutableReplayFabMacroId.value}")
         }
     }
 
@@ -126,14 +129,16 @@ internal object MacroStore {
     fun delete(context: Context, id: String) {
         val next = mutableMacros.value.filterNot { it.id == id }
         persist(context, next)
+        if (mutableReplayFabMacroId.value == id) setReplayFabMacro(context, null)
         AndroidAgentLogger.info("MACRO_STORE_DELETE id=$id count=${next.size}")
     }
 
-    fun setTriggerEnabled(context: Context, enabled: Boolean) {
+    fun setReplayFabMacro(context: Context, id: String?) {
+        val valid = if (id != null && mutableMacros.value.any { it.id == id }) id else null
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_TRIGGER, enabled).apply()
-        mutableTriggerEnabled.value = enabled
-        AndroidAgentLogger.info("MACRO_TRIGGER_SETTING enabled=$enabled")
+            .edit().putString(KEY_REPLAY_FAB, valid).apply()
+        mutableReplayFabMacroId.value = valid
+        AndroidAgentLogger.info("MACRO_REPLAY_FAB_SETTING id=$valid")
     }
 
     fun find(id: String): Macro? = mutableMacros.value.firstOrNull { it.id == id }
@@ -166,6 +171,7 @@ internal object MacroStore {
                         x2 = s.optDouble("x2", 0.0).toFloat().coerceIn(0f, 1f),
                         y2 = s.optDouble("y2", 0.0).toFloat().coerceIn(0f, 1f),
                         durationMs = s.optLong("durationMs", 0L).coerceIn(0L, 3_000L),
+                        waitBeforeMs = s.optLong("waitBeforeMs", 0L).coerceIn(0L, 10_000L),
                     ),
                 )
             }
@@ -199,6 +205,7 @@ internal object MacroStore {
                         put("y2", step.y2.toDouble())
                         put("durationMs", step.durationMs)
                     }
+                    if (step.waitBeforeMs > 0L) put("waitBeforeMs", step.waitBeforeMs)
                 },
             )
         })

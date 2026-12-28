@@ -95,16 +95,19 @@ internal object MacroPlayer {
             completedRounds = round
             for ((index, step) in macro.steps.withIndex()) {
                 if (cancelRequested) break
-                val dispatched = dispatch(context, step, displayId, width, height, round, index)
+                val waitMs = if (index == 0 && round == 1) {
+                    0L
+                } else {
+                    maxOf(interval, step.waitBeforeMs.coerceIn(0L, 10_000L))
+                }
+                if (waitMs > 0L && !sleepInterruptible(waitMs)) break
+                if (cancelRequested) break
+                val dispatched = dispatch(context, step, displayId, width, height, round, index, waitMs)
                 if (!dispatched) {
                     allOk = false
                     break
                 }
                 executed++
-                val remaining = macro.steps.size - 1 - index
-                if (remaining > 0 && !cancelRequested) {
-                    runCatching { Thread.sleep(interval) }
-                }
             }
             if (!allOk || cancelRequested) break
         }
@@ -115,6 +118,16 @@ internal object MacroPlayer {
         return allOk && !cancelRequested
     }
 
+    private fun sleepInterruptible(waitMs: Long): Boolean {
+        var remaining = waitMs
+        while (remaining > 0L && !cancelRequested) {
+            val slice = minOf(remaining, 50L)
+            runCatching { Thread.sleep(slice) }
+            remaining -= slice
+        }
+        return !cancelRequested
+    }
+
     private fun dispatch(
         context: Context,
         step: MacroStep,
@@ -123,6 +136,7 @@ internal object MacroPlayer {
         height: Int,
         round: Int,
         index: Int,
+        waitMs: Long,
     ): Boolean {
         val maxX = (width - 1).coerceAtLeast(1)
         val maxY = (height - 1).coerceAtLeast(1)
@@ -155,14 +169,14 @@ internal object MacroPlayer {
         if (a11yOk) {
             AndroidAgentLogger.info(
                 "MACRO_PLAY_STEP round=$round index=$index type=${step.type} " +
-                    "displayId=$displayId x=$x y=$y x2=$x2 y2=$y2 method=A11Y",
+                    "displayId=$displayId x=$x y=$y x2=$x2 y2=$y2 waitMs=$waitMs method=A11Y",
             )
             return true
         }
         if (!RootAccess.isGranted && !ShizukuAccess.isGranted) {
             AndroidAgentLogger.warn(
                 "MACRO_PLAY_FAIL round=$round index=$index type=${step.type} " +
-                    "displayId=$displayId reason=NO_CHANNEL",
+                    "displayId=$displayId waitMs=$waitMs reason=NO_CHANNEL",
             )
             return false
         }
@@ -183,7 +197,7 @@ internal object MacroPlayer {
         }
         AndroidAgentLogger.info(
             "MACRO_PLAY_FALLBACK round=$round index=$index type=${step.type} " +
-                "displayId=$displayId cmd=$cmd ok=$shellOk",
+                "displayId=$displayId waitMs=$waitMs cmd=$cmd ok=$shellOk",
         )
         return shellOk
     }

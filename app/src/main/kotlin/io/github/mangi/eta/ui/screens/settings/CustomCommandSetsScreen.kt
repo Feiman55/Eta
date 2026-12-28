@@ -37,11 +37,13 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.macro.Macro
+import io.github.mangi.eta.agent.macro.MacroOverlaySupport
 import io.github.mangi.eta.agent.macro.MacroPlayer
+import io.github.mangi.eta.agent.macro.MacroRecordFab
+import io.github.mangi.eta.agent.macro.MacroReplayFab
 import io.github.mangi.eta.agent.macro.MacroRecorder
 import io.github.mangi.eta.agent.macro.MacroStore
 import io.github.mangi.eta.agent.macro.MacroTargetKind
-import io.github.mangi.eta.agent.macro.MacroTriggerOverlay
 import io.github.mangi.eta.agent.device.ShizukuAccess
 import io.github.mangi.eta.agent.runtime.AgentRuntimeService
 import io.github.mangi.eta.agent.virtualdisplay.ManualVirtualDisplayGrant
@@ -59,6 +61,7 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.Collator
@@ -106,10 +109,10 @@ internal fun CustomCommandSetsScreen(
     var launchingPackage by remember { mutableStateOf<String?>(null) }
 
     val macros by MacroStore.macros.collectAsStateWithLifecycle(initialValue = emptyList())
-    val recording by MacroStore.recording.collectAsStateWithLifecycle(initialValue = false)
-    val triggerEnabled by MacroStore.triggerEnabled.collectAsStateWithLifecycle(initialValue = false)
+    val replayFabMacroId by MacroStore.replayFabMacroId.collectAsStateWithLifecycle(initialValue = null)
     val playingId by MacroPlayer.playingId.collectAsStateWithLifecycle(initialValue = null)
     val draft by MacroStore.draft.collectAsStateWithLifecycle(initialValue = emptyList())
+    var recordFabShown by remember { mutableStateOf(MacroRecordFab.isShown()) }
 
     var editingMacro by remember { mutableStateOf<Macro?>(null) }
     val editName = remember { TextFieldState("") }
@@ -118,7 +121,7 @@ internal fun CustomCommandSetsScreen(
 
     LaunchedEffect(Unit) {
         MacroStore.load(context)
-        if (MacroStore.triggerEnabled.value) MacroTriggerOverlay.sync(context, true)
+        MacroStore.replayFabMacroId.value?.let { MacroReplayFab.sync(context, it) }
     }
 
     LaunchedEffect(editingMacro?.id) {
@@ -373,7 +376,6 @@ internal fun CustomCommandSetsScreen(
                                     ),
                                 )
                                 if (saved) {
-                                    MacroTriggerOverlay.refreshPanel(context)
                                     Toast.makeText(
                                         context,
                                         R.string.macro_saved,
@@ -463,40 +465,32 @@ internal fun CustomCommandSetsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(
                             text = stringResource(
-                                if (recording) R.string.macro_stop_record else R.string.macro_start_record,
+                                if (recordFabShown) R.string.macro_cancel_record_fab else R.string.macro_start_record,
                             ),
                             colors = ButtonDefaults.textButtonColorsPrimary(),
                             onClick = {
-                                if (recording) {
+                                if (recordFabShown) {
                                     MacroRecorder.stop()
+                                    MacroRecordFab.hide()
+                                    recordFabShown = false
+                                } else if (AgentAccessibilityService.current() == null ||
+                                    !MacroOverlaySupport.canOverlay(context)
+                                ) {
+                                    Toast.makeText(
+                                        context,
+                                        R.string.macro_record_unavailable,
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
                                 } else {
-                                    val started = MacroRecorder.start(context)
-                                    if (started) {
-                                        Toast.makeText(
-                                            context,
-                                            R.string.macro_record_hint,
-                                            Toast.LENGTH_LONG,
-                                        ).show()
-                                        onBack()
-                                    } else {
-                                        Toast.makeText(
-                                            context,
-                                            R.string.macro_record_unavailable,
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    }
+                                    MacroRecordFab.show(context)
+                                    recordFabShown = true
+                                    Toast.makeText(
+                                        context,
+                                        R.string.macro_record_hint,
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                    onBack()
                                 }
-                            },
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        TextButton(
-                            text = stringResource(
-                                if (triggerEnabled) R.string.macro_trigger_on else R.string.macro_trigger_off,
-                            ),
-                            onClick = {
-                                val next = !triggerEnabled
-                                MacroStore.setTriggerEnabled(context, next)
-                                MacroTriggerOverlay.sync(context, next)
                             },
                         )
                     }
@@ -540,6 +534,22 @@ internal fun CustomCommandSetsScreen(
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = stringResource(R.string.macro_replay_fab_switch),
+                            fontSize = 13.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = replayFabMacroId == macro.id,
+                            onCheckedChange = { checked ->
+                                val target = if (checked) macro.id else null
+                                MacroStore.setReplayFabMacro(context, target)
+                                MacroReplayFab.sync(context, target)
+                            },
+                        )
+                    }
                     Spacer(Modifier.height(6.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(
@@ -600,7 +610,7 @@ internal fun CustomCommandSetsScreen(
                             text = stringResource(R.string.macro_delete),
                             onClick = {
                                 MacroStore.delete(context, macro.id)
-                                MacroTriggerOverlay.refreshPanel(context)
+                                MacroReplayFab.sync(context, MacroStore.replayFabMacroId.value)
                             },
                         )
                     }

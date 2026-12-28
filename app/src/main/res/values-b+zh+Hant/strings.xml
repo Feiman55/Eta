@@ -1671,7 +1671,7 @@
   <string name="macro_section_title">自訂巨集</string>
   <string name="macro_start_record">開始錄製</string>
   <string name="macro_stop_record">停止錄製</string>
-  <string name="macro_record_hint">僅在主螢幕錄製；點擊照常生效，錄完點左上角方塊停止並命名儲存。</string>
+  <string name="macro_record_hint">點圓形懸浮球開始錄製，錄完再點球停止並命名儲存。</string>
   <string name="macro_record_unavailable">錄製需要開啟無障礙服務</string>
   <string name="macro_trigger_on">懸浮鍵：已開啟</string>
   <string name="macro_trigger_off">懸浮鍵：已關閉</string>
@@ -1690,4 +1690,6 @@
   <string name="macro_stop_playback">停止回放</string>
   <string name="macro_play_failed">回放失敗，請檢查無障礙或虛擬螢幕狀態</string>
   <string name="macro_default_name">指令</string>
+  <string name="macro_cancel_record_fab">收起錄製球</string>
+  <string name="macro_replay_fab_switch">回放懸浮球</string>
 </resources>

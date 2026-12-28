@@ -48,6 +48,8 @@ internal object MacroRecorder {
     private var downX = 0f
     private var downY = 0f
     private var downTimeMs = 0L
+    private var lastUpTimeMs = 0L
+    private var pendingWaitMs = 0L
     private var activePointerId = -1
     private var ignoreGesture = false
     private var touchSlopPx = 24f
@@ -84,6 +86,8 @@ internal object MacroRecorder {
             recorded.clear()
             forwardQueue.clear()
             echoCount = 0
+            lastUpTimeMs = 0L
+            pendingWaitMs = 0L
             ignoreGesture = false
             forwarding = false
 
@@ -188,6 +192,11 @@ internal object MacroRecorder {
                 downX = event.getRawX(0)
                 downY = event.getRawY(0)
                 downTimeMs = event.eventTime
+                pendingWaitMs = if (recorded.isEmpty() || lastUpTimeMs <= 0L) {
+                    0L
+                } else {
+                    (event.eventTime - lastUpTimeMs).coerceIn(0L, 10_000L)
+                }
                 ignoreGesture = false
                 return true
             }
@@ -210,6 +219,7 @@ internal object MacroRecorder {
                         type = MacroStepType.TAP,
                         x = (downX / width.coerceAtLeast(1)).coerceIn(0f, 1f),
                         y = (downY / height.coerceAtLeast(1)).coerceIn(0f, 1f),
+                        waitBeforeMs = pendingWaitMs,
                     )
                 } else {
                     MacroStep(
@@ -219,16 +229,18 @@ internal object MacroRecorder {
                         x2 = (endX / width.coerceAtLeast(1)).coerceIn(0f, 1f),
                         y2 = (endY / height.coerceAtLeast(1)).coerceIn(0f, 1f),
                         durationMs = duration.coerceIn(100L, 1_000L),
+                        waitBeforeMs = pendingWaitMs,
                     )
                 }
                 val index = recorded.size
                 recorded.add(step)
+                lastUpTimeMs = event.eventTime
                 mainHandler.post { statusView?.text = "Macro · ${recorded.size}" }
                 AndroidAgentLogger.info(
                     "MACRO_RECORD_STEP index=$index type=${step.type} " +
                         "x=${"%.3f".format(step.x)} y=${"%.3f".format(step.y)} " +
                         "x2=${"%.3f".format(step.x2)} y2=${"%.3f".format(step.y2)} " +
-                        "durationMs=${step.durationMs}",
+                        "durationMs=${step.durationMs} waitBeforeMs=${step.waitBeforeMs}",
                 )
                 enqueueForward(step, index)
                 return true
