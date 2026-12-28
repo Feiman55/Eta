@@ -115,6 +115,7 @@ internal fun CustomCommandSetsScreen(
 
     val launch: (LaunchableApp) -> Unit = commandLaunch@{ app ->
         if (launchingPackage != null) return@commandLaunch
+        if (!RootAccess.isGranted && !ShizukuAccess.isGranted) return@commandLaunch
         launchingPackage = app.packageName
         scope.launch(Dispatchers.IO) {
             AndroidAgentLogger.info(

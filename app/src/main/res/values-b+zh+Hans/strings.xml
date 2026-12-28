@@ -1768,4 +1768,5 @@
   <string name="custom_command_sets_failed">启动失败，请授予 Root 或 Shizuku 权限后重试</string>
   <string name="custom_command_sets_empty">没有匹配的应用</string>
   <string name="custom_command_sets_stop">结束虚拟屏</string>
+  <string name="custom_command_sets_privilege_info">此功能需要 Root 或者 Shizuku 特权</string>
 </resources>

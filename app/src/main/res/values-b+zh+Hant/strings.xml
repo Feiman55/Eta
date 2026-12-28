@@ -1665,4 +1665,5 @@
   <string name="custom_command_sets_failed">啟動失敗，請授予 Root 或 Shizuku 權限後重試</string>
   <string name="custom_command_sets_empty">沒有符合的應用程式</string>
   <string name="custom_command_sets_stop">結束虛擬螢幕</string>
+  <string name="custom_command_sets_privilege_info">此功能需要 Root 或者 Shizuku 特權</string>
 </resources>

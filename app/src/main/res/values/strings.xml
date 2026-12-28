@@ -1789,4 +1789,5 @@
   <string name="custom_command_sets_failed">Launch failed; grant Root or Shizuku access and retry</string>
   <string name="custom_command_sets_empty">No matching apps</string>
   <string name="custom_command_sets_stop">Stop virtual display</string>
+  <string name="custom_command_sets_privilege_info">This feature requires Root or Shizuku privileges</string>
 </resources>
