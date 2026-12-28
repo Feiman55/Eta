@@ -5,7 +5,6 @@ import android.content.pm.PackageManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -63,6 +62,23 @@ private data class LaunchableApp(
     val activityName: String,
 )
 
+/** 记住上次选择/启动的应用包名；应用卸载后自动回落到列表第一个。 */
+private object CustomCommandSetsStore {
+    private const val FILE = "eta_custom_command_sets"
+    private const val KEY_LAST_PACKAGE = "last_package"
+
+    fun lastPackage(context: android.content.Context): String? =
+        context.getSharedPreferences(FILE, android.content.Context.MODE_PRIVATE)
+            .getString(KEY_LAST_PACKAGE, null)
+
+    fun remember(context: android.content.Context, packageName: String) {
+        context.getSharedPreferences(FILE, android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_LAST_PACKAGE, packageName)
+            .apply()
+    }
+}
+
 /**
  * [Eta-Fork] 自定义指令集：选择已安装应用后直接启动到虚拟屏。
  *
@@ -104,7 +120,9 @@ internal fun CustomCommandSetsScreen(
                 .sortedWith { a, b -> collator.compare(a.appName, b.appName) }
         }
         apps = loaded
-        if (selectedApp == null) selectedApp = loaded.firstOrNull()
+        val remembered = CustomCommandSetsStore.lastPackage(context)
+        selectedApp = loaded.firstOrNull { it.packageName == remembered }
+            ?: loaded.firstOrNull()
     }
 
     val query = searchState.text.toString().trim()
@@ -153,6 +171,7 @@ internal fun CustomCommandSetsScreen(
                 )
             }.getOrNull()
             if (result != null) {
+                CustomCommandSetsStore.remember(context, app.packageName)
                 val snap = VirtualDisplayController.snapshots.value
                 AndroidAgentLogger.info(
                     "CUSTOM_CMD_SET launch pkg=${app.packageName} displayId=$result " +
@@ -216,6 +235,7 @@ internal fun CustomCommandSetsScreen(
                                     .fillMaxWidth()
                                     .clickable(role = Role.Button) {
                                         selectedApp = app
+                                        CustomCommandSetsStore.remember(context, app.packageName)
                                         showPicker = false
                                     }
                                     .padding(horizontal = 10.dp, vertical = 10.dp),
@@ -272,16 +292,20 @@ internal fun CustomCommandSetsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(
+                    Card(
                         modifier = Modifier
                             .weight(1f)
-                            .clickable(role = Role.Button) { showPicker = true }
-                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                            .clickable(role = Role.Button) { showPicker = true },
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(
                                 text = selectedApp?.appName
                                     ?: stringResource(R.string.custom_command_sets_select_app),
@@ -290,7 +314,7 @@ internal fun CustomCommandSetsScreen(
                                 color = MiuixTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
+                                modifier = Modifier.weight(1f),
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(

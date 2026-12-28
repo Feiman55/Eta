@@ -564,10 +564,10 @@ private fun SettingsPageContent(
                 ArrowPreference(
                     title = stringResource(R.string.custom_command_sets_title),
                     summary = stringResource(R.string.custom_command_sets_summary),
-                    startAction = {
+                    endActions = {
                         Box(
                             modifier = Modifier
-                                .padding(end = 8.dp)
+                                .padding(start = 8.dp)
                                 .size(24.dp)
                                 .clickable(role = Role.Button) {
                                     showCustomCommandSetsInfo = true
