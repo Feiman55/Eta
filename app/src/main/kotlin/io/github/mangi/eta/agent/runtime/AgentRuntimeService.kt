@@ -38,6 +38,7 @@ import io.github.mangi.eta.agent.overlay.AgentOverlayVisibilityPolicy
 import io.github.mangi.eta.agent.overlay.applyEvent
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskRunContext
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskRunner
+import io.github.mangi.eta.agent.virtualdisplay.ManualVirtualDisplayGrant
 import io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayController
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AndroidAgentLogger
@@ -177,8 +178,14 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             }
             return START_NOT_STICKY
         }
+        // [Eta-Fork] 手动「自定义指令集」虚拟屏没有运行任务，Eta 前台语音/UI 活动带来的
+        // 保活 intent 或空任务收尾不得停掉本服务，否则 onDestroy 会连带释放手动虚拟屏。
         if (intent?.action != ACTION_KEEP_ALIVE || runs.all().isEmpty()) {
-            stopSelf(startId)
+            if (manualVirtualDisplayActive()) {
+                AndroidAgentLogger.info("MANUAL_VD_KEEP onStartCommand")
+            } else {
+                stopSelf(startId)
+            }
         }
         return START_NOT_STICKY
     }
@@ -460,7 +467,15 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                         if (!destroyed) {
                             publishExecutionState()
                             updateKeepScreenOn()
-                            if (runs.all().isEmpty() && displayedRun == null && !guiControl.state.value.userPaused) stopSelf()
+                            if (runs.all().isEmpty() && displayedRun == null &&
+                                !guiControl.state.value.userPaused
+                            ) {
+                                if (manualVirtualDisplayActive()) {
+                                    AndroidAgentLogger.info("MANUAL_VD_KEEP run_finished")
+                                } else {
+                                    stopSelf()
+                                }
+                            }
                         }
                     }
                 },
@@ -1315,6 +1330,11 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
     /** 手机操作权在本服务之外的运行手中（Eta MCP 服务的外部会话）时，虚拟屏归它使用，不能随本服务回收。 */
     private fun guiOwnedOutsideRuntime(): Boolean =
         guiControl.state.value.ownerRunId?.let { runs.get(it) == null } == true
+
+    /** [Eta-Fork] 手动虚拟屏确实活跃；仅用于阻止自家空任务收尾误停服务，不干预系统级服务回收。 */
+    private fun manualVirtualDisplayActive(): Boolean =
+        VirtualDisplayController.snapshots.value.active &&
+            ManualVirtualDisplayGrant.isActive(packageName)
 
     private fun removeOverlayWindows() {
         mainHandler.removeCallbacksAndMessages(hideToken)
