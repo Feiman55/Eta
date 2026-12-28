@@ -63,7 +63,6 @@ import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Info
-import top.yukonga.miuix.kmp.icon.symbol.Mic
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
@@ -613,16 +612,6 @@ private fun SettingsPageContent(
                 // [Eta-Fork] 语音唤醒设置入口
                 ArrowPreference(
                     title = stringResource(R.string.wake_word_settings_title),
-                    startAction = {
-                        Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Mic),
-                            contentDescription = null,
-                            modifier = Modifier
-                                .padding(end = 8.dp)
-                                .size(24.dp),
-                            tint = MiuixTheme.colorScheme.onBackground,
-                        )
-                    },
                     onClick = {
                         context.startActivity(
                             android.content.Intent(
