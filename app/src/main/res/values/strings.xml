@@ -1790,4 +1790,6 @@
   <string name="custom_command_sets_empty">No matching apps</string>
   <string name="custom_command_sets_stop">Stop virtual display</string>
   <string name="custom_command_sets_privilege_info">This feature requires Root or Shizuku privileges</string>
+  <string name="custom_command_sets_select_app">Select an app</string>
+  <string name="custom_command_sets_selected">Selected</string>
 </resources>

@@ -1666,4 +1666,6 @@
   <string name="custom_command_sets_empty">沒有符合的應用程式</string>
   <string name="custom_command_sets_stop">結束虛擬螢幕</string>
   <string name="custom_command_sets_privilege_info">此功能需要 Root 或者 Shizuku 特權</string>
+  <string name="custom_command_sets_select_app">選擇應用程式</string>
+  <string name="custom_command_sets_selected">已選</string>
 </resources>
