@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,11 +36,18 @@ import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.macro.Macro
+import io.github.mangi.eta.agent.macro.MacroPlayer
+import io.github.mangi.eta.agent.macro.MacroRecorder
+import io.github.mangi.eta.agent.macro.MacroStore
+import io.github.mangi.eta.agent.macro.MacroTargetKind
+import io.github.mangi.eta.agent.macro.MacroTriggerOverlay
 import io.github.mangi.eta.agent.device.ShizukuAccess
 import io.github.mangi.eta.agent.runtime.AgentRuntimeService
 import io.github.mangi.eta.agent.virtualdisplay.ManualVirtualDisplayGrant
 import io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayController
 import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.FooterHint
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
@@ -96,6 +104,42 @@ internal fun CustomCommandSetsScreen(
     var selectedApp by remember { mutableStateOf<LaunchableApp?>(null) }
     var showPicker by remember { mutableStateOf(false) }
     var launchingPackage by remember { mutableStateOf<String?>(null) }
+
+    val macros by MacroStore.macros.collectAsStateWithLifecycle(initialValue = emptyList())
+    val recording by MacroStore.recording.collectAsStateWithLifecycle(initialValue = false)
+    val triggerEnabled by MacroStore.triggerEnabled.collectAsStateWithLifecycle(initialValue = false)
+    val playingId by MacroPlayer.playingId.collectAsStateWithLifecycle(initialValue = null)
+    val draft by MacroStore.draft.collectAsStateWithLifecycle(initialValue = emptyList())
+
+    var editingMacro by remember { mutableStateOf<Macro?>(null) }
+    val editName = remember { TextFieldState("") }
+    val editRepeat = remember { TextFieldState("1") }
+    val editInterval = remember { TextFieldState("120") }
+
+    LaunchedEffect(Unit) {
+        MacroStore.load(context)
+        if (MacroStore.triggerEnabled.value) MacroTriggerOverlay.sync(context, true)
+    }
+
+    LaunchedEffect(editingMacro?.id) {
+        val target = editingMacro ?: return@LaunchedEffect
+        editName.edit { replace(0, length, target.name) }
+        editRepeat.edit { replace(0, length, target.repeat.toString()) }
+        editInterval.edit { replace(0, length, target.intervalMs.toString()) }
+    }
+
+    LaunchedEffect(draft) {
+        if (draft.isNotEmpty()) {
+            editingMacro = Macro(
+                id = "",
+                name = context.getString(R.string.macro_default_name),
+                repeat = 1,
+                intervalMs = 120L,
+                steps = draft,
+            )
+            MacroStore.consumeDraft()
+        }
+    }
 
     LaunchedEffect(Unit) {
         val loaded = withContext(Dispatchers.IO) {
@@ -278,6 +322,70 @@ internal fun CustomCommandSetsScreen(
                     }
                 }
             }
+            GlassDialog(
+                show = editingMacro != null,
+                title = stringResource(R.string.macro_edit_title),
+                backdrop = currentGlassOverlayBackdrop(),
+                onDismissRequest = { editingMacro = null },
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = stringResource(R.string.macro_steps_info, editingMacro?.steps?.size ?: 0),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    TextField(
+                        state = editName,
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        label = stringResource(R.string.macro_name_label),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    TextField(
+                        state = editRepeat,
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        label = stringResource(R.string.macro_repeat_label),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    TextField(
+                        state = editInterval,
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        label = stringResource(R.string.macro_interval_label),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    DialogActions(
+                        confirmText = stringResource(R.string.macro_save),
+                        onCancel = { editingMacro = null },
+                        onConfirm = {
+                            val target = editingMacro
+                            if (target != null) {
+                                val repeatValue = editRepeat.text.toString().toIntOrNull() ?: 1
+                                val intervalValue = editInterval.text.toString().toLongOrNull() ?: 120L
+                                val saved = MacroStore.save(
+                                    context,
+                                    target.copy(
+                                        name = editName.text.toString(),
+                                        repeat = repeatValue,
+                                        intervalMs = intervalValue,
+                                    ),
+                                )
+                                if (saved) {
+                                    MacroTriggerOverlay.refreshPanel(context)
+                                    Toast.makeText(
+                                        context,
+                                        R.string.macro_saved,
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }
+                            editingMacro = null
+                        },
+                    )
+                }
+            }
         },
     ) {
         item(key = "custom_command_sets_note") {
@@ -331,6 +439,171 @@ internal fun CustomCommandSetsScreen(
                         colors = ButtonDefaults.textButtonColorsPrimary(),
                         onClick = { selectedApp?.let { launch(it) } },
                     )
+                }
+            }
+        }
+        item(key = "macro_section_title") {
+            Text(
+                text = stringResource(R.string.macro_section_title),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = MiuixTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
+        item(key = "macro_controls") {
+            Card(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 8.dp),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    FooterHint(text = stringResource(R.string.macro_record_hint))
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            text = stringResource(
+                                if (recording) R.string.macro_stop_record else R.string.macro_start_record,
+                            ),
+                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                            onClick = {
+                                if (recording) {
+                                    MacroRecorder.stop()
+                                } else {
+                                    val started = MacroRecorder.start(context)
+                                    if (started) {
+                                        Toast.makeText(
+                                            context,
+                                            R.string.macro_record_hint,
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                        onBack()
+                                    } else {
+                                        Toast.makeText(
+                                            context,
+                                            R.string.macro_record_unavailable,
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                }
+                            },
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        TextButton(
+                            text = stringResource(
+                                if (triggerEnabled) R.string.macro_trigger_on else R.string.macro_trigger_off,
+                            ),
+                            onClick = {
+                                val next = !triggerEnabled
+                                MacroStore.setTriggerEnabled(context, next)
+                                MacroTriggerOverlay.sync(context, next)
+                            },
+                        )
+                    }
+                    if (playingId != null) {
+                        Spacer(Modifier.height(4.dp))
+                        TextButton(
+                            text = stringResource(R.string.macro_stop_playback),
+                            onClick = { MacroPlayer.cancel() },
+                        )
+                    }
+                }
+            }
+        }
+        if (macros.isEmpty()) {
+            item(key = "macro_empty") {
+                FooterHint(text = stringResource(R.string.macro_empty))
+            }
+        }
+        items(macros, key = { it.id }) { macro ->
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = macro.name,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MiuixTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = stringResource(R.string.macro_steps_info, macro.steps.size) +
+                            " · x${macro.repeat} · ${macro.intervalMs}ms",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            text = stringResource(R.string.macro_play_main),
+                            enabled = playingId == null,
+                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                            onClick = {
+                                val started = MacroPlayer.play(context, macro, MacroTargetKind.MAIN) { ok ->
+                                    if (!ok) {
+                                        Toast.makeText(
+                                            context,
+                                            R.string.macro_play_failed,
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                }
+                                if (!started) {
+                                    Toast.makeText(
+                                        context,
+                                        R.string.macro_play_failed,
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        TextButton(
+                            text = stringResource(R.string.macro_play_virtual),
+                            enabled = playingId == null,
+                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                            onClick = {
+                                val started = MacroPlayer.play(context, macro, MacroTargetKind.VIRTUAL) { ok ->
+                                    if (!ok) {
+                                        Toast.makeText(
+                                            context,
+                                            R.string.macro_play_failed,
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                }
+                                if (!started) {
+                                    Toast.makeText(
+                                        context,
+                                        R.string.macro_play_failed,
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            text = stringResource(R.string.macro_edit),
+                            onClick = { editingMacro = macro },
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        TextButton(
+                            text = stringResource(R.string.macro_delete),
+                            onClick = {
+                                MacroStore.delete(context, macro.id)
+                                MacroTriggerOverlay.refreshPanel(context)
+                            },
+                        )
+                    }
                 }
             }
         }

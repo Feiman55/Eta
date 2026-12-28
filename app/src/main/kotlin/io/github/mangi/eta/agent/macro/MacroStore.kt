@@ -1,0 +1,206 @@
+package io.github.mangi.eta.agent.macro
+
+import android.content.Context
+import io.github.mangi.eta.core.AndroidAgentLogger
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+internal enum class MacroStepType {
+    TAP,
+    SWIPE,
+}
+
+/** 坐标一律为主屏 0~1 归一化比例，不含任何显示ID或像素绝对值。 */
+internal data class MacroStep(
+    val type: MacroStepType,
+    val x: Float,
+    val y: Float,
+    val x2: Float = 0f,
+    val y2: Float = 0f,
+    val durationMs: Long = 0L,
+)
+
+internal data class Macro(
+    val id: String,
+    val name: String,
+    val repeat: Int = 1,
+    val intervalMs: Long = 120L,
+    val steps: List<MacroStep> = emptyList(),
+)
+
+internal enum class MacroTargetKind {
+    MAIN,
+    VIRTUAL,
+}
+
+/**
+ * 自定义宏的本地持久化与同进程状态。
+ *
+ * 录制、保存、主屏回放均不依赖 Root 或 Shizuku；仅虚拟屏回放需要已建成的虚拟屏。
+ */
+internal object MacroStore {
+    private const val FILE = "eta_custom_macros"
+    private const val KEY_MACROS = "macros"
+    private const val KEY_TRIGGER = "trigger_overlay"
+    const val MAX_MACROS = 30
+    const val MAX_STEPS = 60
+
+    private val mutableMacros = MutableStateFlow<List<Macro>>(emptyList())
+    val macros: StateFlow<List<Macro>> = mutableMacros.asStateFlow()
+
+    private val mutableDraft = MutableStateFlow<List<MacroStep>>(emptyList())
+    val draft: StateFlow<List<MacroStep>> = mutableDraft.asStateFlow()
+
+    private val mutableRecording = MutableStateFlow(false)
+    val recording: StateFlow<Boolean> = mutableRecording.asStateFlow()
+
+    private val mutableTriggerEnabled = MutableStateFlow(false)
+    val triggerEnabled: StateFlow<Boolean> = mutableTriggerEnabled.asStateFlow()
+
+    private var loaded = false
+
+    fun load(context: Context) {
+        synchronized(this) {
+            if (loaded) return
+            val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            mutableMacros.value = runCatching {
+                parseMacros(prefs.getString(KEY_MACROS, "[]").orEmpty())
+            }.onFailure { error ->
+                AndroidAgentLogger.warn("MACRO_STORE_LOAD_FAILED type=${error.javaClass.simpleName}")
+            }.getOrDefault(emptyList())
+            mutableTriggerEnabled.value = prefs.getBoolean(KEY_TRIGGER, false)
+            loaded = true
+            AndroidAgentLogger.info("MACRO_STORE_LOAD count=${mutableMacros.value.size} trigger=${mutableTriggerEnabled.value}")
+        }
+    }
+
+    fun setRecording(value: Boolean) {
+        mutableRecording.value = value
+    }
+
+    fun publishDraft(steps: List<MacroStep>) {
+        mutableDraft.value = steps
+        AndroidAgentLogger.info("MACRO_STORE_DRAFT steps=${steps.size}")
+    }
+
+    fun consumeDraft(): List<MacroStep> {
+        val value = mutableDraft.value
+        if (value.isNotEmpty()) mutableDraft.value = emptyList()
+        return value
+    }
+
+    fun save(context: Context, macro: Macro): Boolean {
+        val current = mutableMacros.value
+        val normalized = macro.copy(
+            id = macro.id.ifBlank { UUID.randomUUID().toString() },
+            name = macro.name.trim().take(40).ifBlank { "Macro" },
+            repeat = macro.repeat.coerceIn(1, 50),
+            intervalMs = macro.intervalMs.coerceIn(40L, 2_000L),
+            steps = macro.steps.take(MAX_STEPS),
+        )
+        val next = if (current.any { it.id == normalized.id }) {
+            current.map { if (it.id == normalized.id) normalized else it }
+        } else {
+            if (current.size >= MAX_MACROS) {
+                AndroidAgentLogger.warn("MACRO_STORE_SAVE_REJECTED reason=LIMIT count=${current.size}")
+                return false
+            }
+            current + normalized
+        }
+        if (normalized.steps.isEmpty()) {
+            AndroidAgentLogger.warn("MACRO_STORE_SAVE_REJECTED reason=EMPTY_STEPS id=${normalized.id}")
+            return false
+        }
+        persist(context, next)
+        AndroidAgentLogger.info(
+            "MACRO_STORE_SAVE id=${normalized.id} steps=${normalized.steps.size} " +
+                "repeat=${normalized.repeat} intervalMs=${normalized.intervalMs} count=${next.size}",
+        )
+        return true
+    }
+
+    fun delete(context: Context, id: String) {
+        val next = mutableMacros.value.filterNot { it.id == id }
+        persist(context, next)
+        AndroidAgentLogger.info("MACRO_STORE_DELETE id=$id count=${next.size}")
+    }
+
+    fun setTriggerEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_TRIGGER, enabled).apply()
+        mutableTriggerEnabled.value = enabled
+        AndroidAgentLogger.info("MACRO_TRIGGER_SETTING enabled=$enabled")
+    }
+
+    fun find(id: String): Macro? = mutableMacros.value.firstOrNull { it.id == id }
+
+    private fun persist(context: Context, items: List<Macro>) {
+        val json = JSONArray().apply {
+            for (item in items) put(item.toJson())
+        }.toString()
+        context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            .edit().putString(KEY_MACROS, json).apply()
+        mutableMacros.value = items
+    }
+
+    private fun parseMacros(raw: String): List<Macro> {
+        val array = JSONArray(raw)
+        val result = ArrayList<Macro>(array.length().coerceAtMost(MAX_MACROS))
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val stepsObj = obj.optJSONArray("steps") ?: continue
+            val steps = ArrayList<MacroStep>(stepsObj.length().coerceAtMost(MAX_STEPS))
+            for (j in 0 until stepsObj.length()) {
+                val s = stepsObj.optJSONObject(j) ?: continue
+                val type = runCatching { MacroStepType.valueOf(s.optString("type", "TAP")) }
+                    .getOrDefault(MacroStepType.TAP)
+                steps.add(
+                    MacroStep(
+                        type = type,
+                        x = s.optDouble("x", 0.0).toFloat().coerceIn(0f, 1f),
+                        y = s.optDouble("y", 0.0).toFloat().coerceIn(0f, 1f),
+                        x2 = s.optDouble("x2", 0.0).toFloat().coerceIn(0f, 1f),
+                        y2 = s.optDouble("y2", 0.0).toFloat().coerceIn(0f, 1f),
+                        durationMs = s.optLong("durationMs", 0L).coerceIn(0L, 3_000L),
+                    ),
+                )
+            }
+            if (steps.isEmpty()) continue
+            result.add(
+                Macro(
+                    id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
+                    name = obj.optString("name").ifBlank { "Macro" },
+                    repeat = obj.optInt("repeat", 1).coerceIn(1, 50),
+                    intervalMs = obj.optLong("intervalMs", 120L).coerceIn(40L, 2_000L),
+                    steps = steps,
+                ),
+            )
+        }
+        return result
+    }
+
+    private fun Macro.toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("name", name)
+        put("repeat", repeat)
+        put("intervalMs", intervalMs)
+        put("steps", JSONArray().apply {
+            for (step in steps) put(
+                JSONObject().apply {
+                    put("type", step.type.name)
+                    put("x", step.x.toDouble())
+                    put("y", step.y.toDouble())
+                    if (step.type == MacroStepType.SWIPE) {
+                        put("x2", step.x2.toDouble())
+                        put("y2", step.y2.toDouble())
+                        put("durationMs", step.durationMs)
+                    }
+                },
+            )
+        })
+    }
+}

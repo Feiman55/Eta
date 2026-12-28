@@ -1771,4 +1771,26 @@
   <string name="custom_command_sets_privilege_info">此功能需要 Root 或者 Shizuku 特权</string>
   <string name="custom_command_sets_select_app">选择应用</string>
   <string name="custom_command_sets_selected">已选</string>
+  <string name="macro_section_title">自定义宏</string>
+  <string name="macro_start_record">开始录制</string>
+  <string name="macro_stop_record">停止录制</string>
+  <string name="macro_record_hint">仅在主屏录制；点击照常生效，录完点左上角方块停止并命名保存。</string>
+  <string name="macro_record_unavailable">录制需要开启无障碍服务</string>
+  <string name="macro_trigger_on">悬浮键：已开启</string>
+  <string name="macro_trigger_off">悬浮键：已关闭</string>
+  <string name="macro_empty">还没有宏，点「开始录制」在主屏操作一遍</string>
+  <string name="macro_play_main">主屏播放</string>
+  <string name="macro_play_virtual">虚拟屏播放</string>
+  <string name="macro_edit">编辑</string>
+  <string name="macro_delete">删除</string>
+  <string name="macro_edit_title">编辑宏</string>
+  <string name="macro_name_label">宏名称</string>
+  <string name="macro_repeat_label">执行次数（1-50）</string>
+  <string name="macro_interval_label">步骤间隔毫秒（40-2000）</string>
+  <string name="macro_steps_info">已录 %1$d 步</string>
+  <string name="macro_save">保存</string>
+  <string name="macro_saved">宏已保存</string>
+  <string name="macro_stop_playback">停止回放</string>
+  <string name="macro_play_failed">回放失败，请检查无障碍或虚拟屏状态</string>
+  <string name="macro_default_name">指令</string>
 </resources>

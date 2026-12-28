@@ -1668,4 +1668,26 @@
   <string name="custom_command_sets_privilege_info">此功能需要 Root 或者 Shizuku 特權</string>
   <string name="custom_command_sets_select_app">選擇應用程式</string>
   <string name="custom_command_sets_selected">已選</string>
+  <string name="macro_section_title">自訂巨集</string>
+  <string name="macro_start_record">開始錄製</string>
+  <string name="macro_stop_record">停止錄製</string>
+  <string name="macro_record_hint">僅在主螢幕錄製；點擊照常生效，錄完點左上角方塊停止並命名儲存。</string>
+  <string name="macro_record_unavailable">錄製需要開啟無障礙服務</string>
+  <string name="macro_trigger_on">懸浮鍵：已開啟</string>
+  <string name="macro_trigger_off">懸浮鍵：已關閉</string>
+  <string name="macro_empty">還沒有巨集，點「開始錄製」在主螢幕操作一遍</string>
+  <string name="macro_play_main">主螢幕播放</string>
+  <string name="macro_play_virtual">虛擬螢幕播放</string>
+  <string name="macro_edit">編輯</string>
+  <string name="macro_delete">刪除</string>
+  <string name="macro_edit_title">編輯巨集</string>
+  <string name="macro_name_label">巨集名稱</string>
+  <string name="macro_repeat_label">執行次數（1-50）</string>
+  <string name="macro_interval_label">步驟間隔毫秒（40-2000）</string>
+  <string name="macro_steps_info">已錄 %1$d 步</string>
+  <string name="macro_save">儲存</string>
+  <string name="macro_saved">巨集已儲存</string>
+  <string name="macro_stop_playback">停止回放</string>
+  <string name="macro_play_failed">回放失敗，請檢查無障礙或虛擬螢幕狀態</string>
+  <string name="macro_default_name">指令</string>
 </resources>
