@@ -31,9 +31,11 @@ internal object CrashLogStore {
     private const val MAX_BREADCRUMB_LENGTH = 260
     /** 每进程滚动日志硬上限 128 KiB，超限按行丢弃最旧内容，文件永不持续增长。 */
     private const val MAX_DISK_LOG_BYTES = 128 * 1024
-    /** 事件驱动批量刷盘：无定时器、无后台线程，攒够条数且过了最小间隔才写一次。 */
-    private const val FLUSH_BATCH = 16
-    private const val FLUSH_MIN_INTERVAL_MS = 200L
+    /** 事件驱动逐条刷盘：无定时器、无后台线程，短命进程退出也不丢最新几行。 */
+    private const val FLUSH_TRIM_HEADROOM_BYTES = 8 * 1024
+    /** 一键复制时优先保证最新的面包屑排在最前且体积可控，避免粘贴被截断。 */
+    private const val BUNDLE_BREADCRUMBS = 80
+    private const val BUNDLE_REPORT_CHARS = 4_000
     private const val MAX_EXIT_TRACE_BYTES = 16 * 1024
     private const val GUARD_PREFS = "eta_crash_log_guard"
     private const val KEY_LAST_EXIT_REASON_TS = "last_exit_reason_ts"
@@ -50,8 +52,7 @@ internal object CrashLogStore {
 
     private val breadcrumbLock = Any()
     private val breadcrumbs = ArrayDeque<String>(MAX_BREADCRUMBS)
-    private val pendingLines = ArrayList<String>(FLUSH_BATCH)
-    private var lastFlushMs = 0L
+    private val pendingLines = ArrayList<String>(4)
     private val timestampFormat = object : ThreadLocal<SimpleDateFormat>() {
         override fun initialValue(): SimpleDateFormat =
             SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
@@ -90,10 +91,7 @@ internal object CrashLogStore {
             if (breadcrumbs.size >= MAX_BREADCRUMBS) breadcrumbs.removeFirst()
             breadcrumbs.addLast(entry)
             pendingLines.add(entry)
-            val now = System.currentTimeMillis()
-            if (pendingLines.size >= FLUSH_BATCH && now - lastFlushMs >= FLUSH_MIN_INTERVAL_MS) {
-                flushLocked()
-            }
+            flushLocked()
         }
     }
 
@@ -107,11 +105,12 @@ internal object CrashLogStore {
         val ctx = appContextRef ?: return
         val batch = pendingLines.joinToString("\n") + "\n"
         pendingLines.clear()
-        lastFlushMs = System.currentTimeMillis()
         runCatching {
             val target = File(breadcrumbDir(ctx), "breadcrumbs_$processTag.txt")
             target.appendText(batch, Charsets.UTF_8)
-            trimDiskLog(target)
+            if (target.length() > MAX_DISK_LOG_BYTES + FLUSH_TRIM_HEADROOM_BYTES) {
+                trimDiskLog(target)
+            }
         }
     }
 
@@ -199,7 +198,7 @@ internal object CrashLogStore {
         return Report(file.name, headline, displayPath, text)
     }
 
-    /** 一键复制给排查用的完整诊断文本：环境 + 最近崩溃 + 运行面包屑。 */
+    /** 一键复制给排查用的诊断文本：环境与最新面包屑放在最前，再附最近崩溃摘要。 */
     fun diagnosticBundleText(context: Context): String {
         val appContext = context.applicationContext
         flushNow()
@@ -208,15 +207,15 @@ internal object CrashLogStore {
             append("=== Eta Diagnostic Bundle ===\n")
             append(environmentHeader(appContext, runCatching { Application.getProcessName() }
                 .getOrDefault(appContext.packageName)))
+            appendBreadcrumbs(this, BUNDLE_BREADCRUMBS)
             append("\n=== Latest Report ===\n")
             if (report == null) {
                 append("(none)\n")
             } else {
                 append("LogPath: ").append(report.displayPath).append('\n')
-                append(report.text.take(12_000))
-                if (report.text.length > 12_000) append("\n...(truncated)\n")
+                append(report.text.take(BUNDLE_REPORT_CHARS))
+                if (report.text.length > BUNDLE_REPORT_CHARS) append("\n...(truncated)\n")
             }
-            appendBreadcrumbs(this)
         }
     }
 
@@ -264,8 +263,8 @@ internal object CrashLogStore {
         append("Build: ").append(Build.DISPLAY).append('\n')
     }
 
-    private fun appendBreadcrumbs(out: StringBuilder) {
-        val items = collectBreadcrumbs()
+    private fun appendBreadcrumbs(out: StringBuilder, maxItems: Int = MAX_BREADCRUMBS) {
+        val items = collectBreadcrumbs(maxItems)
         out.append("\n--- Breadcrumbs (").append(items.size).append(") ---\n")
         if (items.isEmpty()) {
             out.append("(empty)\n")
@@ -275,7 +274,7 @@ internal object CrashLogStore {
     }
 
     /** 合并各进程固定上限的滚动日志与当前进程内存缓冲，按时间戳排序保留最新若干条。 */
-    private fun collectBreadcrumbs(): List<String> {
+    private fun collectBreadcrumbs(maxItems: Int = MAX_BREADCRUMBS): List<String> {
         val ctx = appContextRef
         val fromDisk = if (ctx != null) {
             runCatching {
@@ -294,7 +293,7 @@ internal object CrashLogStore {
             .filter { it.isNotEmpty() }
             .toSet()
             .sorted()
-            .takeLast(MAX_BREADCRUMBS)
+            .takeLast(maxItems)
             .toList()
     }
 
