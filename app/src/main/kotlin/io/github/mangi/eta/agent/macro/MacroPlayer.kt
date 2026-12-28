@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 
 /**
@@ -51,12 +52,12 @@ internal object MacroPlayer {
         cancelRequested = false
         mutablePlayingId.value = macro.id
         val appContext = context.applicationContext
-        Thread(name = "eta-macro-play", isDaemon = true) {
+        thread(name = "eta-macro-play", isDaemon = true) {
             val ok = runPlayback(appContext, macro, target)
             mutablePlayingId.value = null
             running.set(false)
             mainHandler.post { onFinished(ok) }
-        }.start()
+        }
         return true
     }
 
@@ -89,7 +90,9 @@ internal object MacroPlayer {
         )
         var allOk = true
         var executed = 0
+        var completedRounds = 0
         for (round in 1..repeat) {
+            completedRounds = round
             for ((index, step) in macro.steps.withIndex()) {
                 if (cancelRequested) break
                 val dispatched = dispatch(context, step, displayId, width, height, round, index)
@@ -107,7 +110,7 @@ internal object MacroPlayer {
         }
         AndroidAgentLogger.info(
             "MACRO_PLAY_END id=${macro.id} ok=$allOk cancelled=$cancelRequested " +
-                "rounds=$round executed=$executed displayId=$displayId",
+                "rounds=$completedRounds executed=$executed displayId=$displayId",
         )
         return allOk && !cancelRequested
     }

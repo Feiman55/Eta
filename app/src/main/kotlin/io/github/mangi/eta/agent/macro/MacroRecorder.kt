@@ -16,6 +16,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.core.AndroidAgentLogger
+import kotlin.concurrent.thread
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -258,7 +259,7 @@ internal object MacroRecorder {
         }.onFailure { error ->
             AndroidAgentLogger.warn("MACRO_RECORD_FLAGS_OFF_FAILED index=$index type=${error.javaClass.simpleName}")
         }
-        Thread(name = "eta-macro-forward", isDaemon = true) {
+        thread(name = "eta-macro-forward", isDaemon = true) {
             val result = runCatching {
                 if (step.type == MacroStepType.TAP) {
                     a11y.gestureTap(x, y, durationMs = 55L)
@@ -281,7 +282,7 @@ internal object MacroRecorder {
                         "ok=${result?.ok == true} method=${result?.method.orEmpty()}",
                 )
             }
-        }.start()
+        }
     }
 
     fun stop() {
