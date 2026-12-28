@@ -1,0 +1,230 @@
+package io.github.mangi.eta.agent.macro
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.text.InputType
+import android.view.ContextThemeWrapper
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import io.github.mangi.eta.R
+import io.github.mangi.eta.core.AndroidAgentLogger
+import kotlin.math.roundToInt
+
+/**
+ * 录制结束就地弹出的保存窗：不拉起 Eta 主界面，直接在悬浮层改名并保存。
+ * 跟随当前主题配色，取消或保存后立即收起。
+ */
+internal object MacroSaveOverlay {
+    private var appContext: Context? = null
+    private var windowManager: WindowManager? = null
+    private var rootView: FrameLayout? = null
+
+    fun isShown(): Boolean = rootView != null
+
+    fun show(context: Context, draft: MacroDraft) {
+        if (draft.steps.isEmpty()) return
+        hide()
+        MacroOverlaySupport.bind(context)
+        if (!MacroOverlaySupport.canOverlay(context)) {
+            AndroidAgentLogger.warn("MACRO_SAVE_OVERLAY_REJECT reason=NO_OVERLAY_PERMISSION")
+            return
+        }
+        val wm = MacroOverlaySupport.windowManager(context) ?: run {
+            AndroidAgentLogger.warn("MACRO_SAVE_OVERLAY_REJECT reason=NO_WINDOW_MANAGER")
+            return
+        }
+        val base = MacroOverlaySupport.overlayContext(context)
+        val themed = ContextThemeWrapper(base, context.theme)
+        val density = context.resources.displayMetrics.density
+        val dp = { value: Float -> (value * density).roundToInt() }
+
+        val attrs = themed.theme.obtainStyledAttributes(
+            intArrayOf(
+                android.R.attr.colorBackgroundFloating,
+                android.R.attr.colorBackground,
+                android.R.attr.textColorPrimary,
+                android.R.attr.textColorSecondary,
+                android.R.attr.colorAccent,
+            ),
+        )
+        val cardBg = if (attrs.hasValue(0)) attrs.getColor(0, Color.WHITE)
+        else attrs.getColor(1, Color.WHITE)
+        val textPrimary = attrs.getColor(2, Color.WHITE)
+        val textSecondary = attrs.getColor(3, Color.LTGRAY)
+        val accent = attrs.getColor(4, Color.argb(255, 80, 150, 220))
+        attrs.recycle()
+
+        val dim = View(themed).apply {
+            setBackgroundColor(Color.argb(150, 0, 0, 0))
+            setOnClickListener { hide() }
+        }
+        val card = LinearLayout(themed).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                setColor(cardBg)
+                cornerRadius = dp(14f).toFloat()
+            }
+            setPadding(dp(20f), dp(18f), dp(20f), dp(18f))
+        }
+        card.addView(TextView(themed).apply {
+            text = context.getString(R.string.macro_save_title)
+            textSize = 16f
+            setTextColor(textPrimary)
+        })
+        card.addView(TextView(themed).apply {
+            text = context.getString(R.string.macro_steps_info, draft.steps.size)
+            textSize = 12f
+            setTextColor(textSecondary)
+            setPadding(0, dp(4f), 0, 0)
+        })
+
+        fun field(hint: String, initial: String, inputType: Int): EditText =
+            EditText(themed).apply {
+                this.hint = hint
+                setText(initial)
+                setTextColor(textPrimary)
+                setHintTextColor(textSecondary)
+                this.inputType = inputType
+                textSize = 14f
+            }
+
+        val nameInput = field(
+            context.getString(R.string.macro_name_label),
+            context.getString(R.string.macro_default_name),
+            InputType.TYPE_CLASS_TEXT,
+        )
+        val repeatInput = field(
+            context.getString(R.string.macro_repeat_label),
+            "1",
+            InputType.TYPE_CLASS_NUMBER,
+        )
+        val intervalInput = field(
+            context.getString(R.string.macro_interval_label),
+            "120",
+            InputType.TYPE_CLASS_NUMBER,
+        )
+        for (input in listOf(nameInput, repeatInput, intervalInput)) {
+            input.setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
+            card.addView(
+                input,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(10f) },
+            )
+        }
+
+        val actions = LinearLayout(themed).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, dp(14f), 0, 0)
+        }
+        val cancel = Button(themed).apply {
+            text = context.getString(android.R.string.cancel)
+            setTextColor(textSecondary)
+        }
+        val save = Button(themed).apply {
+            text = context.getString(R.string.macro_save)
+            setTextColor(accent)
+            setOnClickListener {
+                MacroStore.load(context)
+                val saved = MacroStore.save(
+                    context,
+                    Macro(
+                        id = "",
+                        name = nameInput.text.toString(),
+                        repeat = repeatInput.text.toString().toIntOrNull() ?: 1,
+                        intervalMs = intervalInput.text.toString().toLongOrNull() ?: 120L,
+                        steps = draft.steps,
+                        leadWaitMs = draft.leadWaitMs,
+                        tailWaitMs = draft.tailWaitMs,
+                    ),
+                )
+                hide()
+                AndroidAgentLogger.info(
+                    "MACRO_SAVE_OVERLAY_SAVED saved=$saved steps=${draft.steps.size} " +
+                        "leadWaitMs=${draft.leadWaitMs} tailWaitMs=${draft.tailWaitMs}",
+                )
+            }
+        }
+        cancel.setOnClickListener {
+            hide()
+            AndroidAgentLogger.info("MACRO_SAVE_OVERLAY_CANCEL steps=${draft.steps.size}")
+        }
+        actions.addView(cancel)
+        actions.addView(save)
+        card.addView(
+            actions,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+
+        val container = FrameLayout(themed).apply {
+            addView(
+                dim,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                ),
+            )
+            addView(
+                card,
+                FrameLayout.LayoutParams(
+                    (context.resources.displayMetrics.widthPixels - dp(48f)).coerceAtLeast(dp(200f)),
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.CENTER,
+                ),
+            )
+        }
+
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            MacroOverlaySupport.overlayType(),
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
+        }
+        var added = runCatching { wm.addView(container, lp) }.isSuccess
+        if (!added) {
+            // 部分机型不允许无障碍浮窗获取输入焦点，退化为不可编辑但可保存默认名。
+            lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            added = runCatching { wm.addView(container, lp) }.isSuccess
+        }
+        if (!added) {
+            AndroidAgentLogger.warn("MACRO_SAVE_OVERLAY_SHOW_FAILED")
+            return
+        }
+        rootView = container
+        appContext = context.applicationContext
+        windowManager = wm
+        AndroidAgentLogger.info(
+            "MACRO_SAVE_OVERLAY_SHOW steps=${draft.steps.size} focusable=" +
+                "${lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0}",
+        )
+    }
+
+    fun hide() {
+        val view = rootView ?: return
+        val wm = windowManager
+        if (wm != null) runCatching { wm.removeView(view) }
+        rootView = null
+        appContext = null
+        windowManager = null
+    }
+}

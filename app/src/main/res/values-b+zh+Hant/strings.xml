@@ -1681,6 +1681,7 @@
   <string name="macro_edit">編輯</string>
   <string name="macro_delete">刪除</string>
   <string name="macro_edit_title">編輯巨集</string>
+  <string name="macro_save_title">儲存巨集</string>
   <string name="macro_name_label">巨集名稱</string>
   <string name="macro_repeat_label">執行次數（1-50）</string>
   <string name="macro_interval_label">步驟間隔毫秒（40-2000）</string>

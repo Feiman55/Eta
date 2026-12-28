@@ -1805,6 +1805,7 @@
   <string name="macro_edit">Edit</string>
   <string name="macro_delete">Delete</string>
   <string name="macro_edit_title">Edit macro</string>
+  <string name="macro_save_title">Save macro</string>
   <string name="macro_name_label">Macro name</string>
   <string name="macro_repeat_label">Repeat count (1-50)</string>
   <string name="macro_interval_label">Step interval in ms (40-2000)</string>

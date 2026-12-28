@@ -32,6 +32,16 @@ internal data class Macro(
     val repeat: Int = 1,
     val intervalMs: Long = 120L,
     val steps: List<MacroStep> = emptyList(),
+    /** 开始采集到第一次按下的等待毫秒。 */
+    val leadWaitMs: Long = 0L,
+    /** 最后一次抬手到停止录制的等待毫秒。 */
+    val tailWaitMs: Long = 0L,
+)
+
+internal data class MacroDraft(
+    val steps: List<MacroStep> = emptyList(),
+    val leadWaitMs: Long = 0L,
+    val tailWaitMs: Long = 0L,
 )
 
 internal enum class MacroTargetKind {
@@ -54,11 +64,14 @@ internal object MacroStore {
     private val mutableMacros = MutableStateFlow<List<Macro>>(emptyList())
     val macros: StateFlow<List<Macro>> = mutableMacros.asStateFlow()
 
-    private val mutableDraft = MutableStateFlow<List<MacroStep>>(emptyList())
-    val draft: StateFlow<List<MacroStep>> = mutableDraft.asStateFlow()
+    private val mutableDraft = MutableStateFlow(MacroDraft())
+    val draft: StateFlow<MacroDraft> = mutableDraft.asStateFlow()
 
     private val mutableRecording = MutableStateFlow(false)
     val recording: StateFlow<Boolean> = mutableRecording.asStateFlow()
+
+    private val mutableRecordFabShown = MutableStateFlow(false)
+    val recordFabShown: StateFlow<Boolean> = mutableRecordFabShown.asStateFlow()
 
     private val mutableReplayFabMacroId = MutableStateFlow<String?>(null)
     val replayFabMacroId: StateFlow<String?> = mutableReplayFabMacroId.asStateFlow()
@@ -85,14 +98,21 @@ internal object MacroStore {
         mutableRecording.value = value
     }
 
-    fun publishDraft(steps: List<MacroStep>) {
-        mutableDraft.value = steps
-        AndroidAgentLogger.info("MACRO_STORE_DRAFT steps=${steps.size}")
+    fun setRecordFabShown(value: Boolean) {
+        mutableRecordFabShown.value = value
     }
 
-    fun consumeDraft(): List<MacroStep> {
+    fun publishDraft(draft: MacroDraft) {
+        mutableDraft.value = draft
+        AndroidAgentLogger.info(
+            "MACRO_STORE_DRAFT steps=${draft.steps.size} " +
+                "leadWaitMs=${draft.leadWaitMs} tailWaitMs=${draft.tailWaitMs}",
+        )
+    }
+
+    fun consumeDraft(): MacroDraft {
         val value = mutableDraft.value
-        if (value.isNotEmpty()) mutableDraft.value = emptyList()
+        if (value.steps.isNotEmpty()) mutableDraft.value = MacroDraft()
         return value
     }
 
@@ -183,6 +203,8 @@ internal object MacroStore {
                     repeat = obj.optInt("repeat", 1).coerceIn(1, 50),
                     intervalMs = obj.optLong("intervalMs", 120L).coerceIn(40L, 2_000L),
                     steps = steps,
+                    leadWaitMs = obj.optLong("leadWaitMs", 0L).coerceIn(0L, 10_000L),
+                    tailWaitMs = obj.optLong("tailWaitMs", 0L).coerceIn(0L, 10_000L),
                 ),
             )
         }
@@ -194,6 +216,8 @@ internal object MacroStore {
         put("name", name)
         put("repeat", repeat)
         put("intervalMs", intervalMs)
+        if (leadWaitMs > 0L) put("leadWaitMs", leadWaitMs)
+        if (tailWaitMs > 0L) put("tailWaitMs", tailWaitMs)
         put("steps", JSONArray().apply {
             for (step in steps) put(
                 JSONObject().apply {

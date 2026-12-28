@@ -6,13 +6,13 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.core.AndroidAgentLogger
@@ -48,8 +48,10 @@ internal object MacroRecorder {
     private var downX = 0f
     private var downY = 0f
     private var downTimeMs = 0L
+    private var startTimeMs = 0L
     private var lastUpTimeMs = 0L
     private var pendingWaitMs = 0L
+    private var leadWaitMs = 0L
     private var activePointerId = -1
     private var ignoreGesture = false
     private var touchSlopPx = 24f
@@ -86,8 +88,10 @@ internal object MacroRecorder {
             recorded.clear()
             forwardQueue.clear()
             echoCount = 0
+            startTimeMs = SystemClock.uptimeMillis()
             lastUpTimeMs = 0L
             pendingWaitMs = 0L
+            leadWaitMs = 0L
             ignoreGesture = false
             forwarding = false
 
@@ -113,26 +117,9 @@ internal object MacroRecorder {
                 setBackgroundColor(Color.argb(215, 30, 30, 30))
                 setPadding(pad, pad / 2, pad, pad / 2)
             }
-            val stop = TextView(ctx).apply {
-                text = "■"
-                textSize = 14f
-                setTextColor(Color.WHITE)
-                setBackgroundColor(Color.argb(235, 190, 60, 60))
-                setPadding(pad, pad / 2, pad, pad / 2)
-                setOnClickListener {
-                    AndroidAgentLogger.info("MACRO_RECORD_STOP_CLICK steps=${recorded.size}")
-                    stop()
-                }
-            }
             statusView = status
-            val bar = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                addView(status)
-                addView(stop)
-            }
             container.addView(
-                bar,
+                status,
                 FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT,
                     FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -193,7 +180,7 @@ internal object MacroRecorder {
                 downY = event.getRawY(0)
                 downTimeMs = event.eventTime
                 pendingWaitMs = if (recorded.isEmpty() || lastUpTimeMs <= 0L) {
-                    0L
+                    (event.eventTime - startTimeMs).coerceIn(0L, 10_000L).also { leadWaitMs = it }
                 } else {
                     (event.eventTime - lastUpTimeMs).coerceIn(0L, 10_000L)
                 }
@@ -352,6 +339,11 @@ internal object MacroRecorder {
             if (!active) return
             active = false
             val steps = recorded.toList()
+            val tail = if (lastUpTimeMs > 0L) {
+                (SystemClock.uptimeMillis() - lastUpTimeMs).coerceIn(0L, 10_000L)
+            } else {
+                0L
+            }
             val view = rootView
             val wm = windowManager
             if (view != null && wm != null) {
@@ -367,8 +359,10 @@ internal object MacroRecorder {
             forwarding = false
             forwardQueue.clear()
             MacroStore.setRecording(false)
-            MacroStore.publishDraft(steps)
-            AndroidAgentLogger.info("MACRO_RECORD_STOP steps=${steps.size}")
+            MacroStore.publishDraft(MacroDraft(steps, leadWaitMs, tail))
+            AndroidAgentLogger.info(
+                "MACRO_RECORD_STOP steps=${steps.size} leadWaitMs=$leadWaitMs tailWaitMs=$tail",
+            )
         }
     }
 }

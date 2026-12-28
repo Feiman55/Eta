@@ -85,14 +85,18 @@ internal object MacroPlayer {
         AndroidAgentLogger.info(
             "MACRO_PLAY_BEGIN id=${macro.id} target=$target displayId=$displayId " +
                 "size=${width}x${height} steps=${macro.steps.size} repeat=$repeat " +
-                "intervalMs=$interval a11y=${AgentAccessibilityService.current() != null} " +
+                "intervalMs=$interval leadWaitMs=${macro.leadWaitMs} tailWaitMs=${macro.tailWaitMs} " +
+                "a11y=${AgentAccessibilityService.current() != null} " +
                 "root=${RootAccess.isGranted} shizuku=${ShizukuAccess.isGranted}",
         )
         var allOk = true
         var executed = 0
         var completedRounds = 0
+        val leadWait = macro.leadWaitMs.coerceIn(0L, 10_000L)
+        val tailWait = macro.tailWaitMs.coerceIn(0L, 10_000L)
         for (round in 1..repeat) {
             completedRounds = round
+            if (leadWait > 0L && !sleepInterruptible(leadWait)) break
             for ((index, step) in macro.steps.withIndex()) {
                 if (cancelRequested) break
                 val waitMs = if (index == 0 && round == 1) {
@@ -110,6 +114,12 @@ internal object MacroPlayer {
                 executed++
             }
             if (!allOk || cancelRequested) break
+            if (tailWait > 0L) {
+                AndroidAgentLogger.info(
+                    "MACRO_PLAY_TAIL_WAIT id=${macro.id} round=$round waitMs=$tailWait",
+                )
+                if (!sleepInterruptible(tailWait)) break
+            }
         }
         AndroidAgentLogger.info(
             "MACRO_PLAY_END id=${macro.id} ok=$allOk cancelled=$cancelRequested " +

@@ -2,7 +2,6 @@ package io.github.mangi.eta.agent.macro
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -15,7 +14,6 @@ import android.widget.TextView
 import android.widget.Toast
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AndroidAgentLogger
-import io.github.mangi.eta.ui.MainActivity
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -40,16 +38,16 @@ internal object MacroRecordFab {
 
     fun isShown(): Boolean = rootView != null
 
-    fun show(context: Context) {
+    fun show(context: Context): Boolean {
         MacroOverlaySupport.bind(context)
-        if (rootView != null) return
+        if (rootView != null) return true
         if (!MacroOverlaySupport.canOverlay(context)) {
             AndroidAgentLogger.warn("MACRO_RECORD_FAB_REJECT reason=NO_OVERLAY_PERMISSION")
-            return
+            return false
         }
         val wm = MacroOverlaySupport.windowManager(context) ?: run {
             AndroidAgentLogger.warn("MACRO_RECORD_FAB_REJECT reason=NO_WINDOW_MANAGER")
-            return
+            return false
         }
         val ctx = MacroOverlaySupport.overlayContext(context)
         val density = context.resources.displayMetrics.density
@@ -89,10 +87,12 @@ internal object MacroRecordFab {
         val added = runCatching { wm.addView(container, lp) }.onFailure { error ->
             AndroidAgentLogger.warn("MACRO_RECORD_FAB_SHOW_FAILED type=${error.javaClass.simpleName}")
         }.isSuccess
-        if (!added) return
+        if (!added) return false
         rootView = container
         layoutParams = lp
+        MacroStore.setRecordFabShown(true)
         AndroidAgentLogger.info("MACRO_RECORD_FAB_SHOW overlayType=${lp.type} x=${lp.x} y=${lp.y}")
+        return true
     }
 
     /** 录制窗挂起后把圆球重新置于最上层，避免被全屏透明采集层盖住。 */
@@ -169,13 +169,7 @@ internal object MacroRecordFab {
             AndroidAgentLogger.info("MACRO_RECORD_FAB_CLICK action=STOP")
             MacroRecorder.stop()
             hide()
-            val intent = Intent(context, MainActivity::class.java).apply {
-                action = MainActivity.ACTION_OPEN_MACRO_EDITOR
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            }
-            runCatching { context.startActivity(intent) }.onFailure { error ->
-                AndroidAgentLogger.warn("MACRO_RECORD_FAB_OPEN_EDITOR_FAILED type=${error.javaClass.simpleName}")
-            }
+            MacroSaveOverlay.show(context, MacroStore.consumeDraft())
         } else {
             AndroidAgentLogger.info("MACRO_RECORD_FAB_CLICK action=START")
             val started = MacroRecorder.start(context)
@@ -197,6 +191,7 @@ internal object MacroRecordFab {
         windowManager = null
         appContext = null
         recording = false
+        MacroStore.setRecordFabShown(false)
         AndroidAgentLogger.info("MACRO_RECORD_FAB_HIDE")
     }
 }

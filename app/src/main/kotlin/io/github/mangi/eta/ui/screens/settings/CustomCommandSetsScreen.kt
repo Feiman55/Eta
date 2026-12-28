@@ -37,6 +37,7 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.macro.Macro
+import io.github.mangi.eta.agent.macro.MacroDraft
 import io.github.mangi.eta.agent.macro.MacroOverlaySupport
 import io.github.mangi.eta.agent.macro.MacroPlayer
 import io.github.mangi.eta.agent.macro.MacroRecordFab
@@ -111,8 +112,9 @@ internal fun CustomCommandSetsScreen(
     val macros by MacroStore.macros.collectAsStateWithLifecycle(initialValue = emptyList())
     val replayFabMacroId by MacroStore.replayFabMacroId.collectAsStateWithLifecycle(initialValue = null)
     val playingId by MacroPlayer.playingId.collectAsStateWithLifecycle(initialValue = null)
-    val draft by MacroStore.draft.collectAsStateWithLifecycle(initialValue = emptyList())
-    var recordFabShown by remember { mutableStateOf(MacroRecordFab.isShown()) }
+    val draft by MacroStore.draft.collectAsStateWithLifecycle(initialValue = MacroDraft())
+    val recordFabShown by MacroStore.recordFabShown
+        .collectAsStateWithLifecycle(initialValue = false)
 
     var editingMacro by remember { mutableStateOf<Macro?>(null) }
     val editName = remember { TextFieldState("") }
@@ -121,6 +123,7 @@ internal fun CustomCommandSetsScreen(
 
     LaunchedEffect(Unit) {
         MacroStore.load(context)
+        MacroStore.setRecordFabShown(MacroRecordFab.isShown())
         MacroStore.replayFabMacroId.value?.let { MacroReplayFab.sync(context, it) }
     }
 
@@ -132,13 +135,15 @@ internal fun CustomCommandSetsScreen(
     }
 
     LaunchedEffect(draft) {
-        if (draft.isNotEmpty()) {
+        if (draft.steps.isNotEmpty()) {
             editingMacro = Macro(
                 id = "",
                 name = context.getString(R.string.macro_default_name),
                 repeat = 1,
                 intervalMs = 120L,
-                steps = draft,
+                steps = draft.steps,
+                leadWaitMs = draft.leadWaitMs,
+                tailWaitMs = draft.tailWaitMs,
             )
             MacroStore.consumeDraft()
         }
@@ -472,7 +477,6 @@ internal fun CustomCommandSetsScreen(
                                 if (recordFabShown) {
                                     MacroRecorder.stop()
                                     MacroRecordFab.hide()
-                                    recordFabShown = false
                                 } else if (AgentAccessibilityService.current() == null ||
                                     !MacroOverlaySupport.canOverlay(context)
                                 ) {
@@ -481,15 +485,14 @@ internal fun CustomCommandSetsScreen(
                                         R.string.macro_record_unavailable,
                                         Toast.LENGTH_SHORT,
                                     ).show()
+                                } else if (MacroRecordFab.show(context)) {
+                                    onBack()
                                 } else {
-                                    MacroRecordFab.show(context)
-                                    recordFabShown = true
                                     Toast.makeText(
                                         context,
-                                        R.string.macro_record_hint,
-                                        Toast.LENGTH_LONG,
+                                        R.string.macro_record_unavailable,
+                                        Toast.LENGTH_SHORT,
                                     ).show()
-                                    onBack()
                                 }
                             },
                         )
