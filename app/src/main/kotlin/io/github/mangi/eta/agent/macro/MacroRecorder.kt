@@ -26,6 +26,8 @@ import kotlin.math.roundToInt
  * 全程不引用 RootAccess / ShizukuAccess；「录制即回放」保证下层按钮照常生效。
  */
 internal object MacroRecorder {
+    private const val WINDOW_TOUCH_OFF_SYNC_MS = 36L
+    private const val WINDOW_TOUCH_ON_SYNC_MS = 24L
     private val mainHandler = Handler(Looper.getMainLooper())
     private val lock = Any()
 
@@ -41,6 +43,8 @@ internal object MacroRecorder {
     private var statusView: TextView? = null
 
     private val recorded = ArrayList<MacroStep>()
+    private val forwardQueue = java.util.ArrayDeque<ForwardTask>()
+    private var echoCount = 0
     private var downX = 0f
     private var downY = 0f
     private var downTimeMs = 0L
@@ -78,6 +82,8 @@ internal object MacroRecorder {
             windowManager = wm
             touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
             recorded.clear()
+            forwardQueue.clear()
+            echoCount = 0
             ignoreGesture = false
             forwarding = false
 
@@ -167,8 +173,11 @@ internal object MacroRecorder {
 
     private fun handleTouch(event: MotionEvent, width: Int, height: Int): Boolean {
         if (!active) return false
-        // 无障碍注入的事件回声，不录入新步骤。
-        if (event.flags and MacroOverlaySupport.FLAG_IS_ACCESSIBILITY_EVENT != 0) return true
+        // 无障碍注入的事件回声，不录入新步骤；计数用于日志判断是否打到录制窗自身。
+        if (event.flags and MacroOverlaySupport.FLAG_IS_ACCESSIBILITY_EVENT != 0) {
+            echoCount++
+            return true
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (event.pointerCount > 1) {
@@ -221,7 +230,7 @@ internal object MacroRecorder {
                         "x2=${"%.3f".format(step.x2)} y2=${"%.3f".format(step.y2)} " +
                         "durationMs=${step.durationMs}",
                 )
-                forwardStep(step, index)
+                enqueueForward(step, index)
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
@@ -232,55 +241,96 @@ internal object MacroRecorder {
         }
     }
 
-    /** 抬手后把当前录制窗临时翻成穿透，再用无障碍把同一手势注入主屏，然后恢复。 */
-    private fun forwardStep(step: MacroStep, index: Int) {
-        val a11y = AgentAccessibilityService.current()
-        val view = rootView
-        val lp = layoutParams
-        val wm = windowManager
-        val ctx = appContext
-        if (a11y == null || view == null || lp == null || wm == null || ctx == null) {
+    private data class ForwardTask(val step: MacroStep, val index: Int)
+
+    private class ForwardEnv(
+        val a11y: AgentAccessibilityService,
+        val view: View,
+        val lp: WindowManager.LayoutParams,
+        val wm: WindowManager,
+        val ctx: Context,
+    )
+
+    private fun forwardEnv(): ForwardEnv? {
+        val a11y = AgentAccessibilityService.current() ?: return null
+        val view = rootView ?: return null
+        val lp = layoutParams ?: return null
+        val wm = windowManager ?: return null
+        val ctx = appContext ?: return null
+        return ForwardEnv(a11y, view, lp, wm, ctx)
+    }
+
+    /** 抬手后入队转发；窗口穿透与无障碍注入严格错开，逐条串行，避免快速点击被 BUSY 吞掉。 */
+    private fun enqueueForward(step: MacroStep, index: Int) {
+        val env = forwardEnv() ?: run {
             AndroidAgentLogger.warn("MACRO_RECORD_FORWARD_SKIP index=$index reason=NO_FORWARDER")
             return
         }
-        if (forwarding) {
-            AndroidAgentLogger.warn("MACRO_RECORD_FORWARD_SKIP index=$index reason=BUSY")
+        forwardQueue.addLast(ForwardTask(step, index))
+        if (!forwarding) drainForwardQueue(env)
+    }
+
+    private fun setTouchPassthrough(env: ForwardEnv, passthrough: Boolean, index: Int) {
+        if (!env.view.isAttachedToWindow) return
+        val flag = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        val next = if (passthrough) env.lp.flags or flag else env.lp.flags and flag.inv()
+        if (next == env.lp.flags) return
+        env.lp.flags = next
+        runCatching { env.wm.updateViewLayout(env.view, env.lp) }.onFailure { error ->
+            val key = if (passthrough) "MACRO_RECORD_FLAGS_OFF_FAILED" else "MACRO_RECORD_FLAGS_ON_FAILED"
+            AndroidAgentLogger.warn("$key index=$index type=${error.javaClass.simpleName}")
+        }
+    }
+
+    /** 逐条消费转发队列：先等窗口穿透生效，再注入；注入回调后再等恢复生效，然后处理下一笔。 */
+    private fun drainForwardQueue(env: ForwardEnv) {
+        if (forwarding || !active) return
+        val task = forwardQueue.pollFirst() ?: return
+        forwarding = true
+        setTouchPassthrough(env, passthrough = true, index = task.index)
+        // updateViewLayout 同步到 InputDispatcher 是异步的，等约两帧再注入，避免手势打回录制窗自身。
+        mainHandler.postDelayed({ dispatchForward(env, task) }, WINDOW_TOUCH_OFF_SYNC_MS)
+    }
+
+    private fun dispatchForward(env: ForwardEnv, task: ForwardTask) {
+        if (!active) {
+            forwarding = false
+            forwardQueue.clear()
             return
         }
-        forwarding = true
-        val (width, height) = MacroOverlaySupport.mainDisplaySize(ctx)
+        val (step, index) = task
+        val (width, height) = MacroOverlaySupport.mainDisplaySize(env.ctx)
         val x = (step.x * (width - 1).coerceAtLeast(1)).roundToInt().toFloat()
         val y = (step.y * (height - 1).coerceAtLeast(1)).roundToInt().toFloat()
         val x2 = (step.x2 * (width - 1).coerceAtLeast(1)).roundToInt().toFloat()
         val y2 = (step.y2 * (height - 1).coerceAtLeast(1)).roundToInt().toFloat()
-        runCatching {
-            lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-            wm.updateViewLayout(view, lp)
-        }.onFailure { error ->
-            AndroidAgentLogger.warn("MACRO_RECORD_FLAGS_OFF_FAILED index=$index type=${error.javaClass.simpleName}")
-        }
-        thread(name = "eta-macro-forward", isDaemon = true) {
+        echoCount = 0
+        thread(name = "eta-macro-forward-$index", isDaemon = true) {
             val result = runCatching {
                 if (step.type == MacroStepType.TAP) {
-                    a11y.gestureTap(x, y, durationMs = 55L)
+                    env.a11y.gestureTap(x, y, durationMs = 55L)
                 } else {
-                    a11y.gestureSwipe(x, y, x2, y2, durationMs = step.durationMs.coerceIn(100L, 1_000L))
+                    env.a11y.gestureSwipe(x, y, x2, y2, durationMs = step.durationMs.coerceIn(100L, 1_000L))
                 }
             }.onFailure { error ->
                 AndroidAgentLogger.warn("MACRO_RECORD_FORWARD_ERROR index=$index type=${error.javaClass.simpleName}")
             }.getOrNull()
             mainHandler.post {
-                forwarding = false
-                runCatching {
-                    lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-                    wm.updateViewLayout(view, lp)
-                }.onFailure { error ->
-                    AndroidAgentLogger.warn("MACRO_RECORD_FLAGS_ON_FAILED index=$index type=${error.javaClass.simpleName}")
-                }
+                setTouchPassthrough(env, passthrough = false, index = index)
                 AndroidAgentLogger.info(
                     "MACRO_RECORD_FORWARD index=$index type=${step.type} " +
-                        "ok=${result?.ok == true} method=${result?.method.orEmpty()}",
+                        "ok=${result?.ok == true} method=${result?.method.orEmpty()} " +
+                        "queued=${forwardQueue.size} echo=$echoCount",
                 )
+                // 等窗口恢复可触摸生效后，再放开队列处理下一笔。
+                mainHandler.postDelayed({
+                    forwarding = false
+                    if (active) {
+                        drainForwardQueue(env)
+                    } else {
+                        forwardQueue.clear()
+                    }
+                }, WINDOW_TOUCH_ON_SYNC_MS)
             }
         }
     }
@@ -303,6 +353,7 @@ internal object MacroRecorder {
             statusView = null
             appContext = null
             forwarding = false
+            forwardQueue.clear()
             MacroStore.setRecording(false)
             MacroStore.publishDraft(steps)
             AndroidAgentLogger.info("MACRO_RECORD_STOP steps=${steps.size}")
