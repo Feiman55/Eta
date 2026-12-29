@@ -41,6 +41,21 @@ internal object CrashLogStore {
     private const val KEY_LAST_EXIT_REASON_TS = "last_exit_reason_ts"
     private const val DEDUP_WINDOW_MS = 5_000L
 
+    /** 仅保留本次虚拟屏触摸问题验证所需的诊断日志，其余常规日志不进入诊断包。 */
+    private val TEST_BREADCRUMB_PREFIXES = listOf(
+        "VD_STAGE_FLAGS",
+        "VD_STAGE_TOUCH",
+        "VD_STAGE_YIELD",
+        "VD_RELEASE_TRACE",
+        "MANUAL_VD_STAGE",
+        "CUSTOM_CMD_SET",
+        "Virtual display ready:",
+    )
+
+    private fun isKeptBreadcrumb(level: String, message: String): Boolean =
+        level == "WARN" || level == "ERROR" ||
+            TEST_BREADCRUMB_PREFIXES.any { message.startsWith(it) }
+
     @Volatile
     private var installed = false
 
@@ -84,7 +99,7 @@ internal object CrashLogStore {
     }
 
     fun recordBreadcrumb(level: String, message: String) {
-        if (message.isBlank()) return
+        if (message.isBlank() || !isKeptBreadcrumb(level, message)) return
         val entry = "${formatTime(System.currentTimeMillis())} [$level] " +
             sanitize(message).take(MAX_BREADCRUMB_LENGTH)
         synchronized(breadcrumbLock) {
@@ -291,6 +306,11 @@ internal object CrashLogStore {
             .asSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() }
+            .filter { line ->
+                val level = line.substringAfter(" [", "").substringBefore("] ")
+                val body = line.substringAfter("] ", line)
+                isKeptBreadcrumb(level, body)
+            }
             .toSet()
             .sorted()
             .takeLast(maxItems)
