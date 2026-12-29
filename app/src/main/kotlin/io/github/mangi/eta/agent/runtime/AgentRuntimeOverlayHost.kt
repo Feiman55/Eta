@@ -279,7 +279,17 @@ internal class AgentRuntimeOverlayHost(
         val attached = capsuleView != null
         val active = virtualDisplayState.value.active
         AndroidAgentLogger.info("MANUAL_VD_STAGE show attached=$attached active=$active")
-        if (attached && active) expandCapsule()
+        if (attached && active) {
+            expandCapsule()
+            // 窗口重建后无条件同步一次触摸标志，避免展开态残留使新窗口保持 FLAG_NOT_TOUCHABLE。
+            syncOverlayWindowFlagsAndProxy()
+        }
+        AndroidAgentLogger.info(
+            "MANUAL_VD_STAGE flags expanded=${capsuleExpanded.value} " +
+                "yielded=${capsuleYielded.value} " +
+                "touchable=${capsuleExpanded.value && !capsuleYielded.value} " +
+                "flags=0x${stageParams?.flags?.toString(16).orEmpty()}",
+        )
     }
 
     fun showAmbient() {
@@ -443,6 +453,7 @@ internal class AgentRuntimeOverlayHost(
         isCollapsingStage = false
         mainHandler.removeCallbacks(restoreCapsule)
         capsuleYielded.value = false
+        capsuleExpanded.value = false
         unregisterCapsuleBack()
         capsuleView?.keepScreenOn = false
         removeViewSafely(touchProxyView)
