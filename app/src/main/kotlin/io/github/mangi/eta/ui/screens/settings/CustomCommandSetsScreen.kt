@@ -548,12 +548,12 @@ internal fun CustomCommandSetsScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 2.dp),
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(
@@ -564,7 +564,7 @@ internal fun CustomCommandSetsScreen(
                     ) {
                         Text(
                             text = macro.name,
-                            fontSize = 14.sp,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Medium,
                             color = MiuixTheme.colorScheme.onSurface,
                             maxLines = 1,
@@ -574,7 +574,7 @@ internal fun CustomCommandSetsScreen(
                         Text(
                             text = stringResource(R.string.macro_steps_info, macro.steps.size) +
                                 " · x${macro.repeat} · ${macro.intervalMs}ms",
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             maxLines = 1,
                         )
