@@ -14,6 +14,7 @@ import android.view.RoundedCorner
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.compose.foundation.layout.Box
@@ -83,10 +84,10 @@ internal class AgentRuntimeOverlayHost(
 
     private var windowManager: WindowManager? = null
     /** 常驻全屏视觉与展开态舞台窗口（尺寸恒定，收起态触摸穿透，展开态接收舞台交互）。 */
-    internal var capsuleView: ComposeView? = null
+    internal var capsuleView: View? = null
     /** 收起态专用的零绘制隐形触控热区代理窗口（仅覆盖胶囊/挂件局部区域）。 */
     private var touchProxyView: View? = null
-    internal var resultCardView: ComposeView? = null
+    internal var resultCardView: View? = null
     private var stageParams: WindowManager.LayoutParams? = null
     private var touchProxyParams: WindowManager.LayoutParams? = null
     private var resultCardParams: WindowManager.LayoutParams? = null
@@ -855,31 +856,36 @@ internal class AgentRuntimeOverlayHost(
     private fun createOverlayComposeView(
         onTouchDown: (MotionEvent) -> Unit = {},
         content: @Composable () -> Unit,
-    ): ComposeView =
-        object : ComposeView(overlayContext()) {
+    ): View =
+        object : FrameLayout(overlayContext()) {
             override fun dispatchTouchEvent(event: MotionEvent): Boolean {
                 if (event.action == MotionEvent.ACTION_DOWN) onTouchDown(event)
                 return super.dispatchTouchEvent(event)
             }
         }.apply {
-            setViewTreeLifecycleOwner(lifecycleOwner)
-            setViewTreeSavedStateRegistryOwner(savedStateRegistryOwner)
-            setContent {
-                val appearance by AppearanceSettingsRepository.settingsFlow()
-                    .collectAsStateWithLifecycle(initialValue = AppearanceSettings())
-                AgentAppTheme(
-                    appearance = appearance,
-                    applyDensityScale = false,
-                ) {
-                    // 部分 ROM 会给 TYPE_ACCESSIBILITY_OVERLAY 分配软件 Canvas；Miuix 的
-                    // RuntimeShader 只检查系统版本，因此系统浮层统一使用无 RuntimeShader 的圆角回退。
-                    CompositionLocalProvider(
-                        LocalSquircleEnabled provides false,
-                    ) {
-                        content()
+            addView(
+                ComposeView(context).apply {
+                    setViewTreeLifecycleOwner(this@AgentRuntimeOverlayHost.lifecycleOwner)
+                    setViewTreeSavedStateRegistryOwner(this@AgentRuntimeOverlayHost.savedStateRegistryOwner)
+                    setContent {
+                        val appearance by AppearanceSettingsRepository.settingsFlow()
+                            .collectAsStateWithLifecycle(initialValue = AppearanceSettings())
+                        AgentAppTheme(
+                            appearance = appearance,
+                            applyDensityScale = false,
+                        ) {
+                            // 部分 ROM 会给 TYPE_ACCESSIBILITY_OVERLAY 分配软件 Canvas；Miuix 的
+                            // RuntimeShader 只检查系统版本，因此系统浮层统一使用无 RuntimeShader 的圆角回退。
+                            CompositionLocalProvider(
+                                LocalSquircleEnabled provides false,
+                            ) {
+                                content()
+                            }
+                        }
                     }
-                }
-            }
+                },
+                LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),
+            )
         }
 
     private fun buildFullscreenStageLayoutParams(): WindowManager.LayoutParams {
