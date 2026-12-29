@@ -75,7 +75,6 @@ internal object MacroReplayFab {
         ensureObserver(context)
         if (rootView != null) {
             updateFabAppearance(MacroPlayer.playingId.value != null)
-            AndroidAgentLogger.info("MACRO_REPLAY_FAB_BIND id=$macroId")
             return
         }
         show(context)
@@ -135,7 +134,6 @@ internal object MacroReplayFab {
         rootView = container
         layoutParams = lp
         updateFabAppearance(MacroPlayer.playingId.value != null)
-        AndroidAgentLogger.info("MACRO_REPLAY_FAB_SHOW id=$boundMacroId overlayType=${lp.type} x=${lp.x} y=${lp.y}")
     }
 
     private fun ensureObserver(context: Context) {
@@ -204,10 +202,6 @@ internal object MacroReplayFab {
                 }
             }
         }
-        AndroidAgentLogger.info(
-            "MACRO_REPLAY_FAB_APPEARANCE playing=$playing touchDp=${if (playing) PLAYING_TOUCH_DP else FAB_DP} " +
-                "visibleDp=${if (playing) PLAYING_VISIBLE_DP else FAB_DP} x=${lp.x} y=${lp.y}",
-        )
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -298,7 +292,6 @@ internal object MacroReplayFab {
         lastTapUpMs = 0L
         val context = appContext ?: return
         if (MacroPlayer.playingId.value != null) {
-            AndroidAgentLogger.info("MACRO_REPLAY_FAB_GESTURE action=STOP gesture=SINGLE_TAP")
             MacroPlayer.cancel()
             return
         }
@@ -312,10 +305,7 @@ internal object MacroReplayFab {
         longPressed = true
         tapPending = false
         mainHandler.removeCallbacks(singleTapRunnable)
-        if (MacroPlayer.playingId.value != null) {
-            AndroidAgentLogger.info("MACRO_REPLAY_FAB_GESTURE action=IGNORE gesture=LONG_PRESS playing=true")
-            return
-        }
+        if (MacroPlayer.playingId.value != null) return
         val snap = VirtualDisplayController.snapshots.value
         if (!snap.active) {
             AndroidAgentLogger.warn("MACRO_REPLAY_FAB_GESTURE action=REJECT gesture=LONG_PRESS reason=VIRTUAL_INACTIVE")
@@ -329,11 +319,7 @@ internal object MacroReplayFab {
     private fun onDoubleTap() {
         val context = appContext ?: return
         if (rootView == null) return
-        if (MacroPlayer.playingId.value != null) {
-            AndroidAgentLogger.info("MACRO_REPLAY_FAB_GESTURE action=IGNORE gesture=DOUBLE_TAP playing=true")
-            return
-        }
-        AndroidAgentLogger.info("MACRO_REPLAY_FAB_GESTURE action=CLOSE gesture=DOUBLE_TAP id=$boundMacroId")
+        if (MacroPlayer.playingId.value != null) return
         MacroStore.setReplayFabMacro(context, null)
         hide()
     }
@@ -345,10 +331,6 @@ internal object MacroReplayFab {
             AndroidAgentLogger.warn("MACRO_REPLAY_FAB_GESTURE_REJECT gesture=$gesture reason=MACRO_MISSING id=$id")
             return
         }
-        AndroidAgentLogger.info(
-            "MACRO_REPLAY_FAB_GESTURE action=PLAY gesture=$gesture id=$id " +
-                "target=$target steps=${macro.steps.size}",
-        )
         MacroPlayer.play(context, macro, target) { result ->
             // 用户主动点球/按钮停止属于正常取消，不弹「回放失败」；只有真实执行失败才提示。
             if (result == MacroPlayResult.FAILED) {
@@ -374,6 +356,5 @@ internal object MacroReplayFab {
         dragging = false
         moved = false
         longPressed = false
-        AndroidAgentLogger.info("MACRO_REPLAY_FAB_HIDE")
     }
 }

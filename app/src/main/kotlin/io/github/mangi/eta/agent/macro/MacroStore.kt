@@ -94,7 +94,6 @@ internal object MacroStore {
             val replayId = prefs.getString(KEY_REPLAY_FAB, null)
             mutableReplayFabMacroId.value = if (mutableMacros.value.any { it.id == replayId }) replayId else null
             loaded = true
-            AndroidAgentLogger.info("MACRO_STORE_LOAD count=${mutableMacros.value.size} replayFab=${mutableReplayFabMacroId.value}")
         }
     }
 
@@ -112,10 +111,6 @@ internal object MacroStore {
 
     fun publishDraft(draft: MacroDraft) {
         mutableDraft.value = draft
-        AndroidAgentLogger.info(
-            "MACRO_STORE_DRAFT steps=${draft.steps.size} " +
-                "leadWaitMs=${draft.leadWaitMs} tailWaitMs=${draft.tailWaitMs}",
-        )
     }
 
     fun consumeDraft(): MacroDraft {
@@ -158,7 +153,6 @@ internal object MacroStore {
         val next = mutableMacros.value.filterNot { it.id == id }
         persist(context, next)
         if (mutableReplayFabMacroId.value == id) setReplayFabMacro(context, null)
-        AndroidAgentLogger.info("MACRO_STORE_DELETE id=$id count=${next.size}")
     }
 
     fun setReplayFabMacro(context: Context, id: String?) {
@@ -166,7 +160,6 @@ internal object MacroStore {
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
             .edit().putString(KEY_REPLAY_FAB, valid).apply()
         mutableReplayFabMacroId.value = valid
-        AndroidAgentLogger.info("MACRO_REPLAY_FAB_SETTING id=$valid")
     }
 
     fun find(id: String): Macro? = mutableMacros.value.firstOrNull { it.id == id }

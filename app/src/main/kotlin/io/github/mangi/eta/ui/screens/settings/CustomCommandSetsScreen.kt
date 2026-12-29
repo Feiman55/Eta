@@ -2,7 +2,6 @@ package io.github.mangi.eta.ui.screens.settings
 
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -212,12 +211,6 @@ internal fun CustomCommandSetsScreen(
         if (!RootAccess.isGranted && !ShizukuAccess.isGranted) return@commandLaunch
         launchingPackage = app.packageName
         scope.launch(Dispatchers.IO) {
-            AndroidAgentLogger.info(
-                "CUSTOM_CMD_SET launch_begin root=${RootAccess.isGranted} " +
-                    "shizuku=${ShizukuAccess.isGranted} " +
-                    "a11y=${AgentAccessibilityService.current() != null} " +
-                    "overlayPerm=${Settings.canDrawOverlays(context)}",
-            )
             val launchIntent = Intent(Intent.ACTION_MAIN)
                 .addCategory(Intent.CATEGORY_LAUNCHER)
                 .setClassName(app.packageName, app.activityName)

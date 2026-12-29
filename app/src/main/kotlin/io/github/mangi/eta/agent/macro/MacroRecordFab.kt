@@ -119,7 +119,6 @@ internal object MacroRecordFab {
         }
         render(recording, MacroStore.recordedSteps.value)
         MacroStore.setRecordFabShown(true)
-        AndroidAgentLogger.info("MACRO_RECORD_FAB_SHOW overlayType=${lp.type} x=${lp.x} y=${lp.y}")
         return true
     }
 
@@ -152,7 +151,6 @@ internal object MacroRecordFab {
                 AndroidAgentLogger.warn("MACRO_RECORD_FAB_RAISE_FAILED type=${error.javaClass.simpleName}")
             }
         }
-        AndroidAgentLogger.info("MACRO_RECORD_FAB_STATE recording=$value")
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -207,7 +205,6 @@ internal object MacroRecordFab {
     private fun onFabLongPress() {
         if (rootView == null) return
         longPressed = true
-        AndroidAgentLogger.info("MACRO_RECORD_FAB_LONGPRESS action=CLOSE recording=$recording")
         if (MacroRecorder.isActive()) {
             MacroRecorder.stop()
             MacroStore.consumeDraft()
@@ -218,12 +215,10 @@ internal object MacroRecordFab {
     private fun onFabClick() {
         val context = appContext ?: return
         if (recording) {
-            AndroidAgentLogger.info("MACRO_RECORD_FAB_CLICK action=STOP")
             MacroRecorder.stop()
             hide()
             MacroSaveOverlay.show(context, MacroStore.consumeDraft(), saveTheme)
         } else {
-            AndroidAgentLogger.info("MACRO_RECORD_FAB_CLICK action=START")
             val started = MacroRecorder.start(context)
             if (started) {
                 setRecording(context, true)
@@ -251,6 +246,5 @@ internal object MacroRecordFab {
         moved = false
         longPressed = false
         MacroStore.setRecordFabShown(false)
-        AndroidAgentLogger.info("MACRO_RECORD_FAB_HIDE")
     }
 }

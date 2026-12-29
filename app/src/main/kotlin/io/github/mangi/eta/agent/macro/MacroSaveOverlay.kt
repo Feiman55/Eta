@@ -210,10 +210,7 @@ internal object MacroSaveOverlay {
                 )
             }
         }
-        cancel.setOnClickListener {
-            hide()
-            AndroidAgentLogger.info("MACRO_SAVE_OVERLAY_CANCEL steps=${draft.steps.size}")
-        }
+        cancel.setOnClickListener { hide() }
         actions.addView(cancel)
         actions.addView(save)
         card.addView(
@@ -267,11 +264,6 @@ internal object MacroSaveOverlay {
         rootView = container
         appContext = context.applicationContext
         windowManager = wm
-        AndroidAgentLogger.info(
-            "MACRO_SAVE_OVERLAY_SHOW steps=${draft.steps.size} dark=$isDark " +
-                "card=#%06X".format(cardBg and 0xFFFFFF) +
-                " focusable=${lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0}",
-        )
     }
 
     fun hide() {

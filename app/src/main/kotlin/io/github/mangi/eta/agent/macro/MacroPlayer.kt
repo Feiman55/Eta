@@ -37,7 +37,6 @@ internal object MacroPlayer {
     fun cancel() {
         if (!running.get()) return
         cancelRequested = true
-        AndroidAgentLogger.info("MACRO_PLAY_CANCEL requested")
     }
 
     fun play(
@@ -116,12 +115,7 @@ internal object MacroPlayer {
                 executed++
             }
             if (!allOk || cancelRequested) break
-            if (tailWait > 0L) {
-                AndroidAgentLogger.info(
-                    "MACRO_PLAY_TAIL_WAIT id=${macro.id} round=$round waitMs=$tailWait",
-                )
-                if (!sleepInterruptible(tailWait)) break
-            }
+            if (tailWait > 0L && !sleepInterruptible(tailWait)) break
         }
         val result = when {
             cancelRequested -> MacroPlayResult.CANCELLED
@@ -183,13 +177,7 @@ internal object MacroPlayer {
                 )
             }.getOrDefault(false)
         } else false
-        if (a11yOk) {
-            AndroidAgentLogger.info(
-                "MACRO_PLAY_STEP round=$round index=$index type=${step.type} " +
-                    "displayId=$displayId x=$x y=$y x2=$x2 y2=$y2 waitMs=$waitMs method=A11Y",
-            )
-            return true
-        }
+        if (a11yOk) return true
         if (!RootAccess.isGranted && !ShizukuAccess.isGranted) {
             AndroidAgentLogger.warn(
                 "MACRO_PLAY_FAIL round=$round index=$index type=${step.type} " +
@@ -212,10 +200,12 @@ internal object MacroPlayer {
         } finally {
             exec.close()
         }
-        AndroidAgentLogger.info(
-            "MACRO_PLAY_FALLBACK round=$round index=$index type=${step.type} " +
-                "displayId=$displayId waitMs=$waitMs cmd=$cmd ok=$shellOk",
-        )
+        if (!shellOk) {
+            AndroidAgentLogger.warn(
+                "MACRO_PLAY_FALLBACK_FAIL round=$round index=$index type=${step.type} " +
+                    "displayId=$displayId cmd=$cmd",
+            )
+        }
         return shellOk
     }
 }
