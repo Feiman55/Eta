@@ -116,6 +116,29 @@
             android:theme="@style/Theme.Eta"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- 快捷设置开关：点击等同长按电源键唤醒助理。按需绑定，无常驻开销。 -->
+        <service
+            android:name=".agent.voice.EtaVoiceAssistTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_eta_voice_tile"
+            android:label="@string/eta_voice_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- 快捷开关的瞬时桥接：透明主题 + 独立任务栈，仅用于让系统收起控制中心面板。 -->
+        <activity
+            android:name=".agent.voice.EtaVoiceAssistBridgeActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:noHistory="true"
+            android:showWhenLocked="true"
+            android:theme="@style/Theme.EtaVoiceAssistBridge"
+            android:taskAffinity="io.github.mangi.eta.voicebridge" />
+
         <activity
             android:name=".agent.voice.EtaVoiceAssistActivity"
             android:excludeFromRecents="true"
@@ -129,6 +152,28 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!-- [Eta-Fork] 语音唤醒前台服务：仅在设置页开关打开时运行 -->
+        <service
+            android:name=".agent.wake.WakeWordService"
+            android:exported="false"
+            android:foregroundServiceType="microphone"
+            android:process=":voice" />
+
+        <!-- [Eta-Fork] 通知「关闭」按钮的广播接收器：在主进程写开关，保证与设置页同步 -->
+        <receiver
+            android:name=".agent.wake.WakeWordControlReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="io.github.mangi.eta.action.STOP_WAKE_WORD" />
+            </intent-filter>
+        </receiver>
+
+        <!-- [Eta-Fork] 语音唤醒设置页 -->
+        <activity
+            android:name=".agent.wake.WakeWordActivity"
+            android:exported="false"
+            android:label="@string/wake_word_settings_title" />
 
         <service
             android:name=".agent.voice.EtaVoiceInteractionService"
@@ -224,6 +269,15 @@
             android:exported="true"
             android:grantUriPermissions="false"
             android:permission="android.permission.MANAGE_ACCESSIBILITY" />
+
+        <!-- [Shizuku] binder 通过此 ContentProvider 自动连接；provider AAR 不自带声明，必须手动声明。 -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
         <receiver
             android:name=".agent.scheduler.ScheduledTaskAlarmReceiver"
