@@ -38,6 +38,7 @@ import io.github.mangi.eta.agent.overlay.AgentOverlayVisibilityPolicy
 import io.github.mangi.eta.agent.overlay.applyEvent
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskRunContext
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskRunner
+import io.github.mangi.eta.agent.virtualdisplay.ManualVirtualDisplayGrant
 import io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayController
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AndroidAgentLogger
@@ -128,8 +129,33 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         serviceScope.launch {
             VirtualDisplayController.snapshots.collect { snapshot ->
                 if (overlayHost.updateVirtualDisplay(snapshot)) {
-                    displayedRun?.let(::syncActiveRunOverlayVisibility)
-                    publishExecutionState()
+                    val run = displayedRun
+                    // [Eta-Fork][连续对话] 语音入口的虚拟屏由 active 变 inactive，只可能是
+                    // 用户点了语音面板的"打开画面"把 app 移交主屏。任务此前已轻量收尾、胶囊已关，
+                    // 若继续走 sync 会把胶囊错误重弹且之后再无人关闭；这里直接走完整收尾
+                    // （清 displayedRun + 关所有窗口），与结果卡片的 onDismissResult 对称。
+                    if (!snapshot.active &&
+                        run?.request?.handoff?.source == AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE
+                    ) {
+                        dismissAndStop()
+                    } else {
+                        // [Eta-Fork] 手动「自定义指令集」没有运行任务，虚拟屏活跃时拉起画布浮层，
+                        // 释放后立即收尾服务，避免无任务常驻。
+                        if (run == null && runs.all().isEmpty()) {
+                            if (snapshot.active) {
+                                AndroidAgentLogger.info(
+                                    "MANUAL_VD_STAGE snapshot active=true displayId=${snapshot.displayId}",
+                                )
+                                mainHandler.post { overlayHost.showManualStage() }
+                            } else {
+                                AndroidAgentLogger.info("MANUAL_VD_STAGE snapshot active=false")
+                                dismissAndStop()
+                            }
+                        } else {
+                            run?.let(::syncActiveRunOverlayVisibility)
+                            publishExecutionState()
+                        }
+                    }
                 }
             }
         }
@@ -141,8 +167,25 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_SHOW_MANUAL_STAGE) {
+            AndroidAgentLogger.info(
+                "MANUAL_VD_STAGE start active=${VirtualDisplayController.snapshots.value.active}",
+            )
+            if (VirtualDisplayController.snapshots.value.active) {
+                mainHandler.post { overlayHost.showManualStage() }
+            } else {
+                stopSelf(startId)
+            }
+            return START_NOT_STICKY
+        }
+        // [Eta-Fork] 手动「自定义指令集」虚拟屏没有运行任务，Eta 前台语音/UI 活动带来的
+        // 保活 intent 或空任务收尾不得停掉本服务，否则 onDestroy 会连带释放手动虚拟屏。
         if (intent?.action != ACTION_KEEP_ALIVE || runs.all().isEmpty()) {
-            stopSelf(startId)
+            if (manualVirtualDisplayActive()) {
+                AndroidAgentLogger.info("MANUAL_VD_KEEP onStartCommand")
+            } else {
+                stopSelf(startId)
+            }
         }
         return START_NOT_STICKY
     }
@@ -187,7 +230,9 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         resultIo.shutdownNow()
         mainHandler.removeCallbacksAndMessages(null)
         overlayHost.detachAndDestroy()
-        if (!keepVirtualDisplay) VirtualDisplayController.release(this)
+        if (!keepVirtualDisplay) {
+            VirtualDisplayController.release(this, reason = "service_onDestroy")
+        }
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         super.onDestroy()
     }
@@ -422,7 +467,15 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                         if (!destroyed) {
                             publishExecutionState()
                             updateKeepScreenOn()
-                            if (runs.all().isEmpty() && displayedRun == null && !guiControl.state.value.userPaused) stopSelf()
+                            if (runs.all().isEmpty() && displayedRun == null &&
+                                !guiControl.state.value.userPaused
+                            ) {
+                                if (manualVirtualDisplayActive()) {
+                                    AndroidAgentLogger.info("MANUAL_VD_KEEP run_finished")
+                                } else {
+                                    stopSelf()
+                                }
+                            }
                         }
                     }
                 },
@@ -1247,6 +1300,16 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             } else {
                 dismissAndStop()
             }
+        } else if (run?.request?.handoff?.source == AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE &&
+            run.hasExecutedForegroundTool == true
+        ) {
+            // [Eta-Fork][连续对话] 语音入口的结果卡片被跳过，走轻量收尾：
+            // 与"弹卡片成功"分支等价——发布执行态但不调用 dismissAndStop，避免释放虚拟屏，
+            // 让语音浮窗上的"打开画面"入口仍能把虚拟屏 app 移交主屏（handoff 内部会释放虚拟屏）。
+            overlayHost.resetExpansion()
+            removeAmbientWindows()
+            publishExecutionState()
+            mainHandler.removeCallbacksAndMessages(hideToken)
         } else {
             dismissAndStop()
         }
@@ -1262,7 +1325,9 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         displayedRun = null
         removeOverlayWindows()
         if (runs.all().isEmpty() && !guiControl.state.value.userPaused) {
-            if (!guiOwnedOutsideRuntime()) VirtualDisplayController.release(this)
+            if (!guiOwnedOutsideRuntime()) {
+                VirtualDisplayController.release(this, reason = "service_dismissAndStop")
+            }
             stopSelf()
         } else {
             publishExecutionState()
@@ -1272,6 +1337,11 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
     /** 手机操作权在本服务之外的运行手中（Eta MCP 服务的外部会话）时，虚拟屏归它使用，不能随本服务回收。 */
     private fun guiOwnedOutsideRuntime(): Boolean =
         guiControl.state.value.ownerRunId?.let { runs.get(it) == null } == true
+
+    /** [Eta-Fork] 手动虚拟屏确实活跃；仅用于阻止自家空任务收尾误停服务，不干预系统级服务回收。 */
+    private fun manualVirtualDisplayActive(): Boolean =
+        VirtualDisplayController.snapshots.value.active &&
+            ManualVirtualDisplayGrant.isActive(packageName)
 
     private fun removeOverlayWindows() {
         mainHandler.removeCallbacksAndMessages(hideToken)
@@ -1312,6 +1382,7 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             instance.mainHandler.post { instance.handleEtaUiVisibilityChanged() }
         }
 
+        internal const val ACTION_SHOW_MANUAL_STAGE = "io.github.mangi.eta.agent.runtime.SHOW_MANUAL_STAGE"
         private const val ACTION_KEEP_ALIVE = "io.github.mangi.eta.agent.runtime.KEEP_ALIVE"
         private const val WAKE_LOCK_TAG = "Eta:AgentRun"
         private const val LEGACY_STOPPED_ERROR = "已停止"

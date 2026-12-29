@@ -28,6 +28,9 @@ sealed interface AppRoute : NavKey {
     data object ImageGenGallery : AppRoute
 
     @Serializable
+    data object CustomCommandSets : AppRoute
+
+    @Serializable
     data object Skills : AppRoute
 
     @Serializable

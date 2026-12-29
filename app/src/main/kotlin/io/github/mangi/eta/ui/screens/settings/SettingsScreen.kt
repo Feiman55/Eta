@@ -7,7 +7,10 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -16,8 +19,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -46,6 +51,7 @@ import io.github.mangi.eta.data.update.AppLatestRelease
 import io.github.mangi.eta.data.update.AppUpdateChecker
 import io.github.mangi.eta.ui.state.EnhancementSettingsHistory
 import io.github.mangi.eta.ui.components.DialogActions
+import io.github.mangi.eta.ui.components.ItemDescriptionDialog
 import io.github.mangi.eta.ui.components.LanguagePreference
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
@@ -56,12 +62,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.runtime.setValue
 
@@ -124,6 +134,7 @@ private fun SettingsPageContent(
     val accessibilityGranted = systemStatus.accessibilityGranted
     val accessibilityProtectionEnabled = systemStatus.accessibilityProtectionEnabled
     var accessibilityProtectionPending by remember { mutableStateOf(false) }
+    var showCustomCommandSetsInfo by remember { mutableStateOf(false) }
 
     // 关于组：版本信息与更新检查。结果对话框在列表外渲染，状态需要页面级 owner。
     val appVersionName = BuildConfig.VERSION_NAME
@@ -451,6 +462,12 @@ private fun SettingsPageContent(
                     },
                 )
             }
+            ItemDescriptionDialog(
+                show = showCustomCommandSetsInfo,
+                title = stringResource(R.string.custom_command_sets_title),
+                description = stringResource(R.string.custom_command_sets_privilege_info),
+                onDismiss = { showCustomCommandSetsInfo = false },
+            )
         },
     ) {
         item(key = "section_agent_title") {
@@ -592,6 +609,31 @@ private fun SettingsPageContent(
                     history = enhancementHistory,
                 )
                 ArrowPreference(
+                    title = stringResource(R.string.custom_command_sets_title),
+                    summary = stringResource(R.string.custom_command_sets_summary),
+                    endActions = {
+                        Box(
+                            modifier = Modifier
+                                .padding(start = 8.dp)
+                                .size(24.dp)
+                                .clickable(role = Role.Button) {
+                                    showCustomCommandSetsInfo = true
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Info),
+                                contentDescription = stringResource(
+                                    R.string.custom_command_sets_privilege_info,
+                                ),
+                                modifier = Modifier.size(16.dp),
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                            )
+                        }
+                    },
+                    onClick = { onNavigate(AppRoute.CustomCommandSets) },
+                )
+                ArrowPreference(
                     title = stringResource(R.string.ui_linux_tool_environment_314d22),
                     onClick = { onNavigate(AppRoute.LinuxEnvironment) },
                     holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.LinuxEnvironment),
@@ -614,6 +656,18 @@ private fun SettingsPageContent(
                     title = stringResource(R.string.speech_settings_title),
                     onClick = { onNavigate(AppRoute.SpeechSettings) },
                     holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.SpeechSettings),
+                )
+                // [Eta-Fork] 语音唤醒设置入口
+                ArrowPreference(
+                    title = stringResource(R.string.wake_word_settings_title),
+                    onClick = {
+                        context.startActivity(
+                            android.content.Intent(
+                                context,
+                                io.github.mangi.eta.agent.wake.WakeWordActivity::class.java,
+                            ),
+                        )
+                    },
                 )
                 LanguagePreference()
                 SwitchPref(
@@ -936,5 +990,6 @@ private fun AppRoute.settingsMasterEntry(): AppRoute? = when (this) {
     AppRoute.Terminal,
     AppRoute.Workspace,
     AppRoute.Settings,
+    AppRoute.CustomCommandSets,
     -> null
 }

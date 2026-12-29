@@ -123,7 +123,7 @@ internal fun SpeechTtsModelRow(store: SpeechSettingsStore) {
         TtsProvider.MINIMAX -> settings.minimaxTts.model
         TtsProvider.MIMO -> settings.mimoTts.model
         TtsProvider.OPENAI_COMPATIBLE -> settings.openaiTts.model
-        TtsProvider.NONE, TtsProvider.DEEPSEEK -> ""
+        TtsProvider.NONE, TtsProvider.DEEPSEEK, TtsProvider.SYSTEM -> ""
     }
     val entry = DropdownEntry(
         presets.mapIndexed { index, preset ->

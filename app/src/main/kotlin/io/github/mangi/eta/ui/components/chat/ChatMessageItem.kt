@@ -303,16 +303,15 @@ internal fun ChatMessageItem(
                     id = message.id,
                     content = buildString {
                         append(
-                            stringResource(
-                                when (message.code) {
-                                    SystemNoticeCode.Stopped -> R.string.system_notice_stopped
-                                    SystemNoticeCode.EmptyResult -> R.string.system_notice_empty_result
-                                    SystemNoticeCode.ContextCompaction -> R.string.context_compaction
-                                    SystemNoticeCode.ModelRetry -> R.string.system_notice_model_retry
-                                    SystemNoticeCode.RuntimeFailed -> R.string.system_notice_runtime_failed
-                                    SystemNoticeCode.Interrupted -> R.string.system_notice_interrupted
-                                },
-                            ),
+                            when (message.code) {
+                                SystemNoticeCode.Stopped -> stringResource(R.string.system_notice_stopped)
+                                SystemNoticeCode.EmptyResult -> stringResource(R.string.system_notice_empty_result)
+                                SystemNoticeCode.ContextCompaction -> stringResource(R.string.context_compaction)
+                                SystemNoticeCode.ModelRetry -> stringResource(R.string.system_notice_model_retry)
+                                SystemNoticeCode.RuntimeFailed -> stringResource(R.string.system_notice_runtime_failed)
+                                SystemNoticeCode.Interrupted -> stringResource(R.string.system_notice_interrupted)
+                                SystemNoticeCode.ScreenRead -> "屏幕文字记录"
+                            }
                         )
                         message.detail?.takeIf(String::isNotBlank)?.let { detail ->
                             append("\n\n")
@@ -322,9 +321,12 @@ internal fun ChatMessageItem(
                     renderMarkdown = false,
                 ),
                 assistantOverlay = false,
+                allowSpeech = message.code == SystemNoticeCode.ScreenRead && !message.detail.isNullOrBlank(),
+                speechText = message.detail?.takeIf { it.isNotBlank() },
                 retainedStreamingState = null,
                 showCopyAction = showCopyAction,
                 showMessageActions = showMessageActions,
+                showDeleteAction = message.code == SystemNoticeCode.ScreenRead,
                 regenerateTooltip = stringResource(R.string.action_retry),
                 regenerateContentDescription = stringResource(R.string.action_retry),
                 messageActionsEnabled = messageActionsEnabled,
@@ -870,10 +872,12 @@ private fun MessageTooltipAction(
 private fun AgentMessageBlock(
     message: AgentMessageUi,
     allowSpeech: Boolean = false,
+    speechText: String? = null,
     assistantOverlay: Boolean = false,
     retainedStreamingState: StreamingMarkdownState?,
     showCopyAction: Boolean,
     showMessageActions: Boolean,
+    showDeleteAction: Boolean = false,
     showBranchAction: Boolean = false,
     onBranch: () -> Unit = {},
     regenerateTooltip: String = stringResource(R.string.ui_regenerate_2e1905),
@@ -1013,7 +1017,17 @@ private fun AgentMessageBlock(
                     },
                     tint = if (copied) MiuixTheme.colorScheme.primary else null,
                 )
-                if (allowSpeech) SpeechReadAloudButton(message.id, message.content)
+                if (allowSpeech) SpeechReadAloudButton(message.id, speechText ?: message.content)
+                if (showDeleteAction) {
+                    TooltipBox(text = stringResource(R.string.ui_delete_3755f5), enabled = messageActionsEnabled) {
+                        AnswerActionButton(
+                            icon = ChatActionIcons.Trash,
+                            contentDescription = stringResource(R.string.ui_delete_this_conversation_3f351b),
+                            onClick = onDelete,
+                            enabled = messageActionsEnabled,
+                        )
+                    }
+                }
                 if (showMessageActions) {
                     if (message.characterEditable) {
                         TooltipBox(
@@ -1036,13 +1050,15 @@ private fun AgentMessageBlock(
                             enabled = messageActionsEnabled,
                         )
                     }
-                    TooltipBox(text = stringResource(R.string.ui_delete_3755f5), enabled = messageActionsEnabled) {
-                        AnswerActionButton(
-                            icon = ChatActionIcons.Trash,
-                            contentDescription = stringResource(R.string.ui_delete_this_conversation_3f351b),
-                            onClick = onDelete,
-                            enabled = messageActionsEnabled,
-                        )
+                    if (!showDeleteAction) {
+                        TooltipBox(text = stringResource(R.string.ui_delete_3755f5), enabled = messageActionsEnabled) {
+                            AnswerActionButton(
+                                icon = ChatActionIcons.Trash,
+                                contentDescription = stringResource(R.string.ui_delete_this_conversation_3f351b),
+                                onClick = onDelete,
+                                enabled = messageActionsEnabled,
+                            )
+                        }
                     }
                     if (showBranchAction) {
                         TooltipBox(text = stringResource(R.string.conversation_branch)) {

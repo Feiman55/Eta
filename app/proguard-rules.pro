@@ -70,6 +70,24 @@
 -keep class io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayCommandMain {
     public static void main(java.lang.String[]);
 }
+
+# [Eta-Fork] 语音唤醒：sherpa-onnx 的 JNI 绑定依赖类名与方法名，禁止混淆
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+
+# [Shizuku] ShizukuAccess.newProcess 通过反射调用 Shizuku.newProcess（private static，无公开 API）。
+# R8 会重命名/内联 rikka.shizuku.Shizuku 类及其成员，导致反射按原始类名/方法名查找失败
+# （表现为虚拟屏 virtual_create_failed 静默回退主屏）。保留类与全部成员，禁止混淆与内联。
+-keep class rikka.shizuku.Shizuku { *; }
+-keep class rikka.shizuku.Shizuku$* { *; }
+-keep class moe.shizuku.server.IRemoteProcess* { *; }
+-dontwarn rikka.shizuku.**
+-dontwarn moe.shizuku.**
+
+# [Eta-Fork][LocalVision] PP-OCRv6 引擎的 JNI 绑定由 AAR 自带 consumer-rules.pro 精确保留，
+# 此处不重复保留整个包或添加 -dontwarn，避免阻断 R8 裁剪。
+-keepattributes Signature
+-keepattributes *Annotation*
+
 -keep class io.github.mangi.eta.agent.context.DmpSqliteQueryMain {
     public static void main(java.lang.String[]);
 }

@@ -52,8 +52,10 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.model.AgentToolProfile
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.overlay.AgentOverlayVisibilityPolicy
+import io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayController
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.archive.AgentExternalArchivePayload
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeClient
@@ -83,6 +85,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
 import top.yukonga.miuix.kmp.squircle.LocalSquircleEnabled
 import io.github.mangi.eta.agent.voice.ui.EtaSpeechPhase
 import io.github.mangi.eta.agent.voice.ui.EtaSpeechState
@@ -115,6 +119,15 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     private var speechState by mutableStateOf(EtaSpeechState())
     private var speechSettings by mutableStateOf<SpeechSettings?>(null)
     private var speechHeld = false
+
+    /** [Eta-Fork] 连续对话：仅语音唤醒与快捷开关入口启用，浮层关闭即失效。 */
+    private var continuousDialogue = false
+
+    /** [Eta-Fork] 本次唤醒的工具档位：由 :voice 进程经 Intent 传入，主进程静态态读不到。 */
+    private var wakeToolProfile: AgentToolProfile = AgentToolProfile.ALL
+
+    /** [Eta-Fork] 连续对话中连续无人说话的轮次，达到上限即停止续听。 */
+    private var continuousEmptyRounds = 0
     private val speechForeground by lazy { AssistantSpeechForeground(this) }
     private val playback by lazy {
         SpeechPlaybackController(this, scope, beforePlayback = speechForeground::playback, afterPlayback = speechForeground::stop)
@@ -138,7 +151,31 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             afterCapture = speechForeground::stop,
             onResult = { text ->
                 speechState = EtaSpeechState()
+                // [Eta-Fork] 有有效语音输入，重置连续空轮计数
+                continuousEmptyRounds = 0
                 submitPromptInternal(text, fromSpeech = true)
+            },
+            // [Eta-Fork] 语音关闭 / 本地读屏命令：在文本精炼/大模型之前本地拦截，不烧 token。
+            onLocalCommand = { raw ->
+                val screenReadMode = matchesScreenReadCommand(raw)
+                if (screenReadMode != null) {
+                    AndroidAgentLogger.info("Eta screen read command recognized, mode=$screenReadMode")
+                    mainHandler.post {
+                        dismissAndStop {
+                            io.github.mangi.eta.agent.localvision.ScreenReadController.start(
+                                this@EtaAssistantOverlayService,
+                                screenReadMode,
+                            )
+                        }
+                    }
+                    true
+                } else if (matchesCloseCommand(raw)) {
+                    AndroidAgentLogger.info("Eta voice close command recognized, dismissing overlay")
+                    mainHandler.post { dismissAndStop() }
+                    true
+                } else {
+                    false
+                }
             },
         )
     }
@@ -164,6 +201,16 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     private var entryContentReady = false
     private var entryScreenContext: EtaAssistantScreenContext? = null
     private var hiddenForForegroundOperation = false
+    /**
+     * 当前任务的所有权：浮窗持有时可以展示进度，也可以按用户要求取消；
+     * 转交 Runtime 之后浮窗只等待最终结果，不再取消任务。
+     */
+    private var runOwnership = AssistantRunBackgroundPolicy.RunOwnership.RETAINED
+
+    /** 任务已经转交 Runtime：浮窗不再展示进度，也不能再取消它。 */
+    private val runHandedToRuntime: Boolean
+        get() = runOwnership == AssistantRunBackgroundPolicy.RunOwnership.HANDED_TO_RUNTIME
+
     private var handoffInProgress by mutableStateOf(false)
     private var handoffExitRequested by mutableStateOf(false)
     private val inputText = TextFieldState()
@@ -214,7 +261,27 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             AssistantSpeechForeground.ACTION_STOP -> { speechInput.cancel(); playback.stop() }
-            ACTION_SHOW -> showEntry(intent.getStringExtra(EXTRA_SCREEN_CONTEXT_ID))
+            ACTION_SHOW -> {
+                continuousDialogue = intent.getBooleanExtra(EXTRA_CONTINUOUS_DIALOGUE, false)
+                // [Eta-Fork] 优先用 Intent extra；系统未透传 showSession args 时回退到 :voice 写的一次性交接文件
+                val handoff = io.github.mangi.eta.agent.wake.WakeWordProfileState.takeHandoff(applicationContext)
+                val extraProfile = intent.getStringExtra(EXTRA_TOOL_PROFILE)
+                wakeToolProfile = extraProfile
+                    ?.let { AgentToolProfile.fromWireValue(it) }
+                    ?: handoff
+                AndroidAgentLogger.info(
+                    "WakeWord: overlay profile=${wakeToolProfile.wireValue} " +
+                        "extra=$extraProfile handoff=${handoff.wireValue}",
+                )
+                // [Eta-Fork][临时诊断] 记录浮层最终档位
+                io.github.mangi.eta.agent.wake.WakeWordDiagnostics.append(
+                    applicationContext,
+                    "overlay extra=$extraProfile handoff=${handoff.wireValue} " +
+                        "profile=${wakeToolProfile.wireValue}",
+                )
+                continuousEmptyRounds = 0
+                showEntry(intent.getStringExtra(EXTRA_SCREEN_CONTEXT_ID))
+            }
             ACTION_HANDOFF_READY -> finishHandoff()
             else -> Unit
         }
@@ -224,11 +291,14 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        wakeToolProfile = AgentToolProfile.ALL
+        io.github.mangi.eta.agent.wake.WakeWordProfileState.clearHandoff(applicationContext)
         entryGeneration++
         entryShownUptimeMs = 0L
         entryScreenContext?.let(::releaseEntryScreenContext)
         entryScreenContext = null
-        cancelCurrentRun()
+        // 服务被销毁不代表任务结束：仍在执行的任务继续由 Runtime 在后台跑完。
+        handOverRunToRuntime(keepTracking = false)
         removeWindow()
         scope.cancel()
         cancellationExecutor.shutdown()
@@ -258,7 +328,8 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         }
         dismissalJob?.cancel()
         dismissalJob = null
-        cancelCurrentRun()
+        // 新入口接管浮窗：上一轮任务继续在后台执行，浮窗不再跟踪也不再取消它。
+        releaseRunToRuntime()
         if (entryScreenContext?.id != screenContextId) {
             entryScreenContext?.let(::releaseEntryScreenContext)
             entryScreenContext = EtaAssistantScreenContexts.find(screenContextId)
@@ -372,6 +443,9 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         val view = createComposeView {
             val appearance by AppearanceSettingsRepository.settingsFlow()
                 .collectAsStateWithLifecycle(initialValue = AppearanceSettings())
+            // [Eta-Fork] 语音场景不弹结果卡片，"打开画面"入口随虚拟屏承载的 app 出现。
+            val virtualDisplay by VirtualDisplayController.snapshots.collectAsStateWithLifecycle()
+            val canOpenVirtualApp = virtualDisplay.active && virtualDisplay.packageName.isNotBlank()
             AgentAppTheme(
                 appearance = appearance,
                 applyDensityScale = false,
@@ -388,6 +462,8 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                     EtaVoicePanel(
                         state = uiState,
                         speech = speechState,
+                        // [Eta-Fork] 连续对话：续听开麦时复用首轮语音输入界面
+                        continuousDialogue = continuousDialogue,
                         recognitionEnabled = speechSettings?.recognitionEnabled,
                         entranceComplete = entryEntranceComplete,
                         onEntranceFinished = {
@@ -435,6 +511,9 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                         handoffRunning = handoffInProgress,
                         exitRequested = handoffExitRequested,
                         onOpenConversation = ::openConversation,
+                        // [Eta-Fork] 虚拟屏 app 移交主屏，替代被跳过的结果卡片"打开画面"按钮
+                        canOpenVirtualApp = canOpenVirtualApp,
+                        onOpenVirtualApp = ::openVirtualAppOnMainDisplay,
                     )
                 }
             }
@@ -449,6 +528,8 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 showWhenLocked or
+                // [Eta-Fork] 浮层存在期间保持亮屏，避免续听时自动息屏
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS,
@@ -553,7 +634,24 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             val speechConfig = if (fromSpeech) SpeechSettingsRepository.settings() else null
             val screen = consumeEntryScreenContext(capture)
             val runImages = listOfNotNull(screen.image)
-            val config = AgentModelClient.loadConfig()
+            // [Eta-Fork] 语音唤醒档位覆盖本次 RunRequest
+            val config = AgentModelClient.loadConfig().copy(
+                toolProfile = wakeToolProfile.wireValue,
+            )
+            AndroidAgentLogger.info(
+                "WakeWord: run request profile=${wakeToolProfile.wireValue} fromSpeech=$fromSpeech",
+            )
+            // [Eta-Fork] 纯聊档位同步落到归档会话：聊天页打开该对话框时显示「纯聊」并沿用，
+            // 不触碰「新对话默认档位」与其它会话；快捷开关/电源键入口为全能无需写入
+            if (wakeToolProfile == io.github.mangi.eta.agent.model.AgentToolProfile.PURE_CHAT) {
+                val conversationId = io.github.mangi.eta.agent.runtime.AgentConversationIdentity
+                    .archiveConversationId(
+                        io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE,
+                        conversationKey,
+                    )
+                io.github.mangi.eta.agent.model.AgentToolProfileStore
+                    .bindNewConversation(conversationId, wakeToolProfile)
+            }
             val payload = AgentExternalArchivePayload(
                 userText = normalized,
                 conversationKey = sessionConversationKey,
@@ -582,8 +680,11 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             val shouldStopAfterResult = withContext(Dispatchers.Main.immediate) {
                 if (activeRunId != runId) return@withContext false
                 flushPendingDelta(runId)
+                // 任务转交 Runtime 后浮窗只等最终结果，不再持有取消权。
+                val handedToRuntime = runHandedToRuntime
                 activeRunId = null
                 runJob = null
+                runOwnership = AssistantRunBackgroundPolicy.RunOwnership.RETAINED
                 if (result.contextSnapshot != null) {
                     conversationHistory = result.contextSnapshot.messages
                 } else if (result.ok) {
@@ -601,21 +702,48 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                         messages = finishRunMessages(runId, result),
                     )
                 }
-                if (!hiddenForForegroundOperation && windowView?.isShown == true && result.ok &&
-                    getSystemService(PowerManager::class.java).isInteractive &&
+                // [Eta-Fork][连续对话] GUI 操作期间收起了浮窗，结果回来后：
+                // 连续对话 + 未移交 Runtime 时一律恢复浮窗（成功续听、失败显示错误态可重试），
+                // 而不是收尾停服。浮窗身份（conversationKey）与历史都在 Service 实例上，
+                // 重建窗口不新建会话。失败不在此处自动开麦，交由 maybeContinueDialogue(false) 跳过。
+                val restoreForDialogue = hiddenForForegroundOperation &&
+                    continuousDialogue && !handedToRuntime
+                if (restoreForDialogue) {
+                    hiddenForForegroundOperation = false
+                    // 重拉透明桥：为重新开麦时的 microphone 前台服务提供可见 Activity。
+                    // singleTask 下若桥仍在只走 onNewIntent、不重置会话。
+                    EtaVoiceAssistBridgeActivity.reattach(this@EtaAssistantOverlayService)
+                    // 轻量重建原浮窗（220dp / 0.3 半透明面板），不动会话状态与历史消息。
+                    if (windowView == null) showWindow()
+                }
+                // [Eta-Fork] 结果播报不再要求浮窗可见或屏幕点亮：
+                // 浮窗已转交 Runtime、或用户已锁屏时同样朗读结果；
+                // 播放期间由 AssistantSpeechForeground 把本服务提升为 mediaPlayback 前台服务承载 TTS。
+                // GUI 恢复路径下标志已复位，故补播报也能正常触发；真正的 GUI 隐藏（非连续）仍不打断目标应用。
+                if (!hiddenForForegroundOperation && result.ok &&
                     speechConfig?.autoSpeak == true && speechConfig.tts != TtsProvider.NONE) {
                     val messageId = uiState.messages.filterIsInstance<AgentMessageUi>().lastOrNull()?.id ?: runId
                     playback.speak(messageId, result.content, settings = speechConfig)
+                    stopAfterSpeakScheduled = true
                 }
                 if (!hiddenForForegroundOperation) {
                     updateSoftInput(visible = false)
                 }
-                hiddenForForegroundOperation
+                // [Eta-Fork][连续对话] GUI 隐藏不再作为停服判据；仅移交 Runtime 或非连续对话才收尾。
+                handedToRuntime || (!continuousDialogue && hiddenForForegroundOperation)
             }
             runtimeClient.ackResult(runId)
+            // [Eta-Fork] 连续对话：任务成功且浮层仍在时，播报结束后自动重新开麦
+            if (!shouldStopAfterResult) {
+                maybeContinueDialogue(result.ok)
+            }
             if (shouldStopAfterResult) {
                 withContext(Dispatchers.Main.immediate) {
-                    if (activeRunId == null) {
+                    // [Eta-Fork] 正在播报时把收尾推迟到播放状态回到空闲之后，
+                    // 否则停服会立刻杀掉 TTS 宿主，浮窗关闭后就听不到结果。
+                    if (stopAfterSpeakScheduled) {
+                        awaitSpeakThenStop()
+                    } else if (activeRunId == null) {
                         removeWindow()
                         stopSelf()
                     }
@@ -731,7 +859,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
 
     private fun stopCurrentRun() {
         val runId = activeRunId
-        if (runId != null) {
+        if (runId != null && AssistantRunBackgroundPolicy.canCancelRuntimeRun(runOwnership)) {
             flushPendingDelta(runId)
             activeRunId = null
             requestRuntimeCancellation(runId)
@@ -755,16 +883,42 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         }
     }
 
-    private fun cancelCurrentRun() {
+    /**
+     * 浮窗退出前台时，把正在执行的任务转交 Runtime。
+     *
+     * 浮窗只是任务的前台窗口，不是任务的宿主：关闭浮窗、重新唤起入口或服务被销毁
+     * 都不应该终止已经在执行的任务。Runtime 侧本来就支持入口断开后继续执行，
+     * 因此这里只解除浮窗对任务的取消权，让它在后台跑完并归档结果。
+     *
+     * @param keepTracking 为 true 时浮窗继续等待最终结果，拿到结果后再退出服务；
+     * 为 false 时浮窗完全放手，任务由 Runtime 自己收尾。
+     * @return 是否确实有一项正在执行的任务被转交。
+     */
+    private fun handOverRunToRuntime(keepTracking: Boolean): Boolean {
         playback.stop()
         speechInput.cancel()
         speechState = EtaSpeechState()
+        val runId = activeRunId ?: return false
+        flushPendingDelta(runId)
+        runOwnership = AssistantRunBackgroundPolicy.ownershipOnSurfaceExit(hasActiveRun = true)
+        if (!keepTracking) {
+            activeRunId = null
+            runJob = null
+        }
+        AndroidAgentLogger.info("Eta assistant run continues in background: runId=$runId")
+        return true
+    }
+
+    /**
+     * 浮窗不再跟踪当前任务：任务继续在 Runtime 后台执行，浮窗可以开始新的入口。
+     */
+    private fun releaseRunToRuntime() {
         val runId = activeRunId ?: return
         flushPendingDelta(runId)
         activeRunId = null
-        requestRuntimeCancellation(runId)
-        runJob?.cancel()
         runJob = null
+        runOwnership = AssistantRunBackgroundPolicy.RunOwnership.RETAINED
+        AndroidAgentLogger.info("Eta assistant run handed to runtime: runId=$runId")
     }
 
     private fun requestRuntimeCancellation(runId: String) {
@@ -863,17 +1017,86 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         callbacks.forEach { callback -> callback(success) }
     }
 
-    private fun dismissAndStop() {
-        if (dismissalJob?.isActive == true) return
+    private fun dismissAndStop(afterDismiss: (() -> Unit)? = null) {
+        if (dismissalJob?.isActive == true) {
+            // [Eta-Fork][LocalVision] 收起流程已在进行时不能丢掉读屏启动回调。
+            if (afterDismiss != null) {
+                val pendingView = detachingWindowView ?: windowView
+                if (pendingView == null || !pendingView.isAttachedToWindow) {
+                    mainHandler.post(afterDismiss)
+                } else {
+                    windowDetachCallbacks.add { afterDismiss() }
+                }
+            }
+            return
+        }
+        // [Eta-Fork] 浮层关闭即结束连续对话，下次唤醒仍是全新会话
+        wakeToolProfile = AgentToolProfile.ALL
+        io.github.mangi.eta.agent.wake.WakeWordProfileState.clearHandoff(applicationContext)
+        continuousDialogue = false
+        continuousEmptyRounds = 0
         entryGeneration++
         entryScreenContext?.let(::releaseEntryScreenContext)
         entryScreenContext = null
-        cancelCurrentRun()
+        // 关闭浮窗只是收起前台窗口：正在执行的任务继续留在 Runtime 后台跑完。
+        val handedOver = handOverRunToRuntime(keepTracking = true)
         handoffExitRequested = true
         dismissalJob = scope.launch(Dispatchers.Main.immediate) {
             delay(HANDOFF_EXIT_DURATION_MS)
-            removeWindow()
-            stopSelf()
+            removeWindow { afterDismiss?.invoke() }
+            // [Eta-Fork] 通知语音唤醒服务：浮层已关闭，可以恢复监听
+            sendBroadcast(
+                Intent("io.github.mangi.eta.action.VOICE_OVERLAY_CLOSED")
+                    .setPackage(packageName),
+            )
+            // 任务仍在后台执行时先保留服务，等结果确认后再退出。
+            if (!handedOver) stopSelf()
+        }
+    }
+
+    /** [Eta-Fork] 本次结果已安排“播报结束再收尾”，用于推迟 stopSelf。 */
+    private var stopAfterSpeakScheduled = false
+
+    /**
+     * [Eta-Fork] 连续对话续听：任务成功后，等播报结束再自动开麦。
+     *
+     * 只在语音唤醒 / 快捷开关入口启用（由 Intent extra 传入）；
+     * 用户不说话时识别器按静音自动结束且不会再次提交任务，循环自然终止。
+     */
+    private fun maybeContinueDialogue(runSucceeded: Boolean) {
+        if (!continuousDialogue || !runSucceeded) return
+        scope.launch(Dispatchers.Main.immediate) {
+            // 若开启了结果播报，先等播放状态回到空闲，避免开麦录到自己的 TTS
+            withTimeoutOrNull(SPEAK_WAIT_MS) {
+                playback.state.first { it.messageId == null && !it.loading }
+            }
+            if (!continuousDialogue) return@launch
+            if (windowView == null || activeRunId != null) return@launch
+            if (hiddenForForegroundOperation || handoffInProgress) return@launch
+            if (continuousEmptyRounds >= MAX_CONTINUOUS_EMPTY_ROUNDS) return@launch
+            if (speechSettings?.recognitionEnabled != true) return@launch
+            // 每轮续听先计一次“可能空轮”，用户真的说话时会在 onResult 里清零
+            continuousEmptyRounds++
+            startSpeech()
+        }
+    }
+
+    /**
+     * [Eta-Fork] 等待播报状态回到空闲后销毁浮窗服务。
+     *
+     * speak() 返回时播放状态已为非空闲，因此这里不会立即通过；
+     * withTimeoutOrNull 只作异常兜底，避免播放状态异常时服务常驻。
+     */
+    private fun awaitSpeakThenStop() {
+        stopAfterSpeakScheduled = false
+        scope.launch(Dispatchers.Main.immediate) {
+            withTimeoutOrNull(SPEAK_SETTLE_TIMEOUT_MS) {
+                playback.state.first { it.messageId == null && !it.loading }
+            }
+            if (activeRunId == null) {
+                removeWindow()
+                stopSelf()
+            }
         }
     }
 
@@ -921,6 +1144,23 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         }
     }
 
+    /**
+     * [Eta-Fork] 把虚拟屏中正在运行的应用移交到物理主屏，替代被跳过的结果卡片"打开画面"按钮。
+     * handoffToMainDisplay 内部含同步 root task 迁移与动画等待，必须放到后台线程执行。
+     */
+    private fun openVirtualAppOnMainDisplay() {
+        scope.launch(Dispatchers.Default) {
+            val moved = runCatching { VirtualDisplayController.handoffToMainDisplay(this@EtaAssistantOverlayService) }
+                .getOrElse {
+                    AndroidAgentLogger.warn("Eta voice virtual app handoff failed: ${it.javaClass.simpleName}")
+                    false
+                }
+            if (!moved) {
+                AndroidAgentLogger.warn("Eta voice virtual app handoff returned false")
+            }
+        }
+    }
+
     private fun finishHandoff() {
         if (!handoffInProgress) return
         if (handoffExitRequested) return
@@ -935,10 +1175,100 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     }
 
     internal companion object {
+        /** [Eta-Fork] 语音关闭命令词；归一化后整句精确匹配才生效，避免误伤正常指令。 */
+        private val CLOSE_COMMAND_WORDS = listOf("关闭", "退出", "退下", "结束")
+        /** 句末语气词。 */
+        private val CLOSE_TRAILING_TOKENS = listOf("吧", "嘛", "呀", "啊", "哦", "噢", "呢", "呐", "啦", "了")
+        /** 句首填充词：口述前常见的停顿（嗯/呃/啊），识别文本里会粘连在命令词前。 */
+        private val CLOSE_LEADING_TOKENS = listOf("嗯", "恩", "呃", "啊", "哎", "唉", "诶", "欸", "额", "哦", "噢", "喂")
+
+        /**
+         * 判断一句话是否为语音关闭命令。
+         * 归一化：去掉所有非中文/字母/数字字符（标点、空格），再交替剥掉句首填充词与句末语气词，
+         * 最后整句必须恰好等于某个命令词——防止「退出群聊」「关闭WiFi」这类正常指令被误判。
+         * 例如「恩 呃 啊 关闭」「嗯，退出吧」「结束。」都应命中。
+         */
+        internal fun matchesCloseCommand(raw: String): Boolean {
+            val core = raw.filter { it.isLetterOrDigit() || it.code in 0x4E00..0x9FFF }
+            if (core.isBlank()) return false
+            var normalized = core
+            var changed = true
+            while (changed && normalized.isNotEmpty()) {
+                changed = false
+                for (token in CLOSE_LEADING_TOKENS) {
+                    if (normalized.length > token.length && normalized.startsWith(token)) {
+                        normalized = normalized.removePrefix(token)
+                        changed = true
+                        break
+                    }
+                }
+                if (changed) continue
+                for (token in CLOSE_TRAILING_TOKENS) {
+                    if (normalized.length > token.length && normalized.endsWith(token)) {
+                        normalized = normalized.removeSuffix(token)
+                        changed = true
+                        break
+                    }
+                }
+            }
+            return normalized in CLOSE_COMMAND_WORDS
+        }
+
+        /** [Eta-Fork][LocalVision] 本地读屏 / 记录屏幕文字命令词，归一化后整句精确匹配。 */
+        private val SCREEN_READ_ALOUD_WORDS = listOf(
+            "读屏", "读屏幕", "朗读屏幕", "读一下屏幕", "念一下屏幕",
+            "念一下这一页", "读一下这一页", "念这一页", "朗读这一页",
+        )
+        private val SCREEN_RECORD_WORDS = listOf(
+            "记录屏幕文字", "记录文字", "记录屏幕", "记录这一页文字", "把屏幕文字记录下来",
+        )
+
+        internal fun matchesScreenReadCommand(raw: String): io.github.mangi.eta.agent.localvision.ScreenReadController.Mode? {
+            val core = raw.filter { it.isLetterOrDigit() || it.code in 0x4E00..0x9FFF }
+            if (core.isBlank()) return null
+            var normalized = core
+            var changed = true
+            while (changed && normalized.isNotEmpty()) {
+                changed = false
+                for (token in CLOSE_LEADING_TOKENS) {
+                    if (normalized.length > token.length && normalized.startsWith(token)) {
+                        normalized = normalized.removePrefix(token)
+                        changed = true
+                        break
+                    }
+                }
+                if (changed) continue
+                for (token in CLOSE_TRAILING_TOKENS) {
+                    if (normalized.length > token.length && normalized.endsWith(token)) {
+                        normalized = normalized.removeSuffix(token)
+                        changed = true
+                        break
+                    }
+                }
+            }
+            return when (normalized) {
+                in SCREEN_READ_ALOUD_WORDS -> io.github.mangi.eta.agent.localvision.ScreenReadController.Mode.READ_ALOUD
+                in SCREEN_RECORD_WORDS -> io.github.mangi.eta.agent.localvision.ScreenReadController.Mode.RECORD_ONLY
+                else -> null
+            }
+        }
+
         const val ACTION_SHOW = "io.github.mangi.eta.agent.voice.SHOW"
         const val ACTION_OPEN_CONVERSATION = "io.github.mangi.eta.agent.voice.OPEN_CONVERSATION"
         const val EXTRA_CONVERSATION_KEY = "io.github.mangi.eta.agent.voice.extra.CONVERSATION_KEY"
         private const val EXTRA_SCREEN_CONTEXT_ID = "assistant_screen_context_id"
+
+        /** [Eta-Fork] 启用连续对话（仅语音唤醒/快捷开关传入）。 */
+        const val EXTRA_CONTINUOUS_DIALOGUE = "io.github.mangi.eta.extra.CONTINUOUS_DIALOGUE"
+
+        /** [Eta-Fork] 本次唤醒的工具档位，由 :voice 进程传给主进程浮层服务。 */
+        const val EXTRA_TOOL_PROFILE = "io.github.mangi.eta.extra.TOOL_PROFILE"
+
+        /** [Eta-Fork] 续听前等待播报结束的上限。 */
+        private const val SPEAK_WAIT_MS = 60_000L
+
+        /** [Eta-Fork] 连续空轮上限：达到后停止续听。 */
+        private const val MAX_CONTINUOUS_EMPTY_ROUNDS = 3
         private const val ACTION_HANDOFF_READY = "io.github.mangi.eta.agent.voice.HANDOFF_READY"
         private const val HANDOFF_TIMEOUT_MS = 5_000L
         private const val HANDOFF_EXIT_DURATION_MS = 220L
@@ -947,6 +1277,8 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         private const val SYNTHETIC_STOPPED = "eta_status:stopped"
         private const val SYNTHETIC_RUNTIME_FAILED = "eta_status:runtime_failed"
         private const val FOREGROUND_DISMISS_TIMEOUT_MS = 2_000L
+        /** [Eta-Fork] 等待播报结束的兜底上限，防止播放状态异常时浮窗服务常驻。 */
+        private const val SPEAK_SETTLE_TIMEOUT_MS = 15 * 60 * 1000L
         internal const val FRESH_ENTRY_COALESCE_WINDOW_MS = 5_000L
         private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -1041,11 +1373,19 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             }
         }
 
-        fun show(context: Context, screenContextId: String?) {
+        fun show(
+            context: Context,
+            screenContextId: String?,
+            continuousDialogue: Boolean = false,
+            toolProfile: AgentToolProfile? = null,
+        ) {
             context.applicationContext.startService(
                 Intent(context.applicationContext, EtaAssistantOverlayService::class.java)
                     .setAction(ACTION_SHOW)
-                    .putExtra(EXTRA_SCREEN_CONTEXT_ID, screenContextId),
+                    .putExtra(EXTRA_SCREEN_CONTEXT_ID, screenContextId)
+                    // [Eta-Fork] 仅在语音唤醒/快捷开关时为 true，长按电源键保持原行为
+                    .putExtra(EXTRA_CONTINUOUS_DIALOGUE, continuousDialogue)
+                    .putExtra(EXTRA_TOOL_PROFILE, toolProfile?.wireValue),
             )
         }
 
@@ -1053,6 +1393,24 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             context.applicationContext.stopService(
                 Intent(context.applicationContext, EtaAssistantOverlayService::class.java),
             )
+        }
+
+        /**
+         * 用户主动关闭入口浮窗。
+         *
+         * 正在执行的任务不会被终止：它转交 Runtime 在后台继续，浮窗等结果回来再退出。
+         */
+        fun dismissForUser(context: Context) {
+            val service = activeService
+            if (service == null) {
+                dismiss(context)
+                return
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                service.dismissAndStop()
+            } else {
+                mainHandler.post { service.dismissAndStop() }
+            }
         }
 
         fun notifyHandoffReady(context: Context) {

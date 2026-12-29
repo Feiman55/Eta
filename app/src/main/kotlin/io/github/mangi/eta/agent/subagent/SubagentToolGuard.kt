@@ -49,6 +49,7 @@ internal object SubagentToolGuard {
         addAll(AgentMindToolCatalog.writeNames)
         addAll(CharacterMemoryTools.NAMES.filter { it.endsWith("_write") })
         add("skills_install_from_github")
+        add("skills_save")
         add("terminal_daemon")
         addAll(ScheduledTaskToolCatalog.manageNames)
         addAll(ScheduledTaskToolCatalog.selfRunNames)

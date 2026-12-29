@@ -10,6 +10,7 @@ import io.github.mangi.eta.agent.device.BoundedRootCommandExecutor
 import io.github.mangi.eta.agent.device.DeviceControlUnavailableException
 import io.github.mangi.eta.agent.device.LocalNetworkPermission
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.device.ShizukuAccess
 import io.github.mangi.eta.agent.device.RootShellDeviceController
 import io.github.mangi.eta.agent.media.ModelImageBudget
 import io.github.mangi.eta.agent.mind.MindToolsExecutor
@@ -122,6 +123,7 @@ internal class AgentLocalTools(
         screenshotExcludedPackages = screenshotExcludedPackages,
         rootAvailable = rootAvailable,
         supportsImageInput = supportsImageInput,
+        privilegedShell = { ShizukuAccess.isPrivilegedShellAvailable() },
     )
     private val rootCommandExecutor = BoundedRootCommandExecutor(logger, rootAvailable = rootAvailable)
     private val appFunctionsTool = AppFunctionsTool(
@@ -238,9 +240,11 @@ internal class AgentLocalTools(
             val effectiveName = resolved.legacyName
             val args = resolved.legacyArgs
             if (AgentToolRequirements.find(effectiveName) != null &&
-                AgentToolRequirements.rootDenied(effectiveName, args, rootAvailable())
+                AgentToolRequirements.rootDenied(
+                    effectiveName, args, rootAvailable(), ShizukuAccess.isPrivilegedShellAvailable(),
+                )
             ) {
-                return@runCatching textResult(errorResult("ROOT_REQUIRED", "此操作需要 Root 授权，本次未执行"))
+                return@runCatching textResult(errorResult("ROOT_REQUIRED", "此操作需要 Root 或 Shizuku 授权，本次未执行"))
             }
             if (!isToolEnabled(toolCall.name) || (effectiveName != toolCall.name && !isToolEnabled(effectiveName))) {
                 return@runCatching AgentModelClient.ToolResult(
@@ -310,6 +314,32 @@ internal class AgentLocalTools(
                     else textResult(webTools.execute(effectiveName, args))
                 }
                 "observe_screen" -> guiTools.observeScreen(args, guiGeneration)
+                // [Eta-Fork][LocalVision] 本地 OCR 定位：无 token、不上传，复用 Eta 截图封装自动适配无障碍/root/Shizuku
+                "local_ocr", "local_locate" -> textResult(
+                    io.github.mangi.eta.agent.localvision.LocalVisionTools.execute(
+                        context = context,
+                        toolName = effectiveName,
+                        args = args,
+                        deviceController = deviceController,
+                        displayId = activeDisplayId,
+                    ),
+                )
+                // [Eta-Fork][LocalVision] 虚拟屏回消息工具：准备/确认两段式，发送前必须交回模型核对
+                "reply_message", "confirm_send" -> textResult(
+                    io.github.mangi.eta.agent.localvision.ReplyMessageTools.execute(
+                        context = context,
+                        toolName = effectiveName,
+                        args = args,
+                        deviceController = deviceController,
+                        displayId = activeDisplayId,
+                    ),
+                )
+                // [Eta-Fork][LocalVision] 显式看图：跳过 OCR 压图，直接返回全量截图；带图 ToolResult 直接透传
+                "request_screenshot" ->
+                    io.github.mangi.eta.agent.localvision.RequestScreenshotTools.execute(
+                        deviceController = deviceController,
+                        displayId = activeDisplayId,
+                    )
                 "release_gui" -> {
                     guiTools.clearObservation()
                     guiControl?.release()
@@ -336,6 +366,10 @@ internal class AgentLocalTools(
                 "wait_for_text" -> textResult(guiTools.waitForText(args))
                 "wait_for_package" -> textResult(guiTools.waitForPackage(args))
                 "open_system_panel" -> textResult(guiTools.openSystemPanel(args))
+                // [Eta-Fork] 纯聊通知只读工具：独立门禁，只受系统通知使用权约束
+                "read_notifications" ->
+                    structuredDeviceTools.execute(effectiveName, args)
+                        ?: textResult(errorResult("UNKNOWN_TOOL", "未知通知工具"))
                 in DEVICE_TOOL_NAMES ->
                     structuredDeviceTools.execute(effectiveName, args)
                         ?: textResult(errorResult("UNKNOWN_TOOL", "未知设备工具"))
@@ -356,6 +390,7 @@ internal class AgentLocalTools(
                 "skills_list" -> textResult(skillTools.list(args))
                 "skills_read" -> textResult(skillTools.read(args))
                 "skills_read_resource" -> textResult(skillTools.readResource(args))
+                "skills_save" -> textResult(skillTools.save(args, context))
                 "skills_list_curated" -> textResult(skillTools.listCurated())
                 "skills_inspect_github" -> textResult(skillTools.inspectGitHub(args))
                 "skills_install_from_github" -> textResult(skillTools.installFromGitHub(args))

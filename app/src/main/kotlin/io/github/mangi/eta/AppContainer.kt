@@ -4,6 +4,7 @@ import android.content.Context
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.magpie.MagpieGatewayHost
 import io.github.mangi.eta.agent.mind.MindPulseCoordinator
+import io.github.mangi.eta.agent.device.ShizukuAccess
 import io.github.mangi.eta.agent.skill.SkillRuntime
 import io.github.mangi.eta.agent.terminal.TerminalRuntime
 import io.github.mangi.eta.agent.voice.asr.SpeechOssUpload
@@ -50,6 +51,9 @@ internal class AppContainer(
         TerminalRuntime.initialize(appContext)
         MagpieGatewayHost.initialize(appContext)
         RootAccess.initialize(appContext)
+        // 特权通道在同一次主进程装配中定型：root 探测后紧接着探测 Shizuku。
+        // 定时任务拉活（未进前台）也会走这里，保证后台任务读到的特权状态已就绪。
+        ShizukuAccess.initialize()
         SettingsDataStore.init(appContext)
 
         val predictiveBackEnabled = runBlocking(Dispatchers.IO) {

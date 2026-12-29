@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityKeeper
+import io.github.mangi.eta.agent.device.ShizukuAccess
 import io.github.mangi.eta.agent.browser.AgentBrowserSession
 import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
 import io.github.mangi.eta.agent.device.AgentDeviceProfile
@@ -142,6 +143,9 @@ internal class AgentRuntimeRunExecutor(
                     EtaAssistantOverlayService.dismissForForegroundOperation(appContext)
                 },
             )
+            val pureChat = io.github.mangi.eta.agent.model.AgentToolProfile.fromWireValue(
+                request.config.toolProfile,
+            ) == io.github.mangi.eta.agent.model.AgentToolProfile.PURE_CHAT
             val skillIndexService = SkillRuntime.createIndexService(appContext)
             val skillLoader = SkillRuntime.createLoader(appContext)
             val skillResourceReader = SkillRuntime.createResourceReader(appContext)
@@ -151,7 +155,10 @@ internal class AgentRuntimeRunExecutor(
                 baseClient = AgentHttpClient.client,
                 sharedCache = PublicGitHubSkillSource.processCache,
             )
-            val skillContext = runCatching {
+            // [Eta-Fork] 纯聊档位不注入技能索引与技能提示词，保持纯聊上下文不膨胀
+            val skillContext = if (pureChat) {
+                SkillContext.EMPTY
+            } else runCatching {
                 SkillContext(
                     installedSkills = skillIndexService.listInstalledSkills()
                         .filter { SkillCompatibilityChecker.evaluate(it).available },
@@ -201,7 +208,7 @@ internal class AgentRuntimeRunExecutor(
                     runBlocking { AgentMemoryRepository.isEnabled() }
                 }
             }
-            val memoryContext = if (memoryEnabled) {
+            val memoryContext = if (memoryEnabled && !pureChat) {
                 runCatching {
                     ConversationMemoryPins.contextFor(
                         conversationId = conversationId,
@@ -333,7 +340,8 @@ internal class AgentRuntimeRunExecutor(
                             null
                         }
                         when {
-                            accessibility != null && !accessibility.available ->
+                            accessibility != null && !accessibility.available &&
+                                !ShizukuAccess.isPrivilegedShellAvailable() ->
                                 ToolExecutionDecision.Reject(
                                     code = accessibility.code,
                                     message = accessibility.message,

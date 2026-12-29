@@ -66,6 +66,7 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.device.BoundedRootCommandExecutor
 import io.github.mangi.eta.agent.device.DeviceLocationProvider
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.device.ShizukuAccess
 import io.github.mangi.eta.agent.terminal.shellQuote
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTaskDetailScreen
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTaskEditorScreen
@@ -127,6 +128,7 @@ import io.github.mangi.eta.ui.screens.projects.ProjectEditorSheet
 import io.github.mangi.eta.ui.screens.projects.ProjectEmptyChatState
 import io.github.mangi.eta.ui.screens.settings.AssistantOverlaySettingsScreen
 import io.github.mangi.eta.ui.screens.settings.ConversationTitleSettingsScreen
+import io.github.mangi.eta.ui.screens.settings.CustomCommandSetsScreen
 import io.github.mangi.eta.ui.screens.skills.AgentSkillsScreen
 import io.github.mangi.eta.ui.screens.subagent.SubagentSettingsScreen
 import io.github.mangi.eta.ui.screens.terminal.LinuxEnvironmentScreen
@@ -192,6 +194,8 @@ fun AgentAppRoot(
     openSpeechSettings: Boolean = false,
     openTerminal: Boolean = false,
     openMcpServerHost: Boolean = false,
+    openMacroEditor: Boolean = false,
+    onMacroEditorOpened: () -> Unit = {},
     onTerminalOpened: () -> Unit = {},
     onSpeechSettingsOpened: () -> Unit = {},
     onMcpServerHostOpened: () -> Unit = {},
@@ -262,6 +266,18 @@ fun AgentAppRoot(
                 backStack.add(AppRoute.SpeechSettings)
             }
             onSpeechSettingsOpened()
+        }
+    }
+    LaunchedEffect(openMacroEditor) {
+        if (openMacroEditor) {
+            if (isSettingsDualPane && backStack.lastOrNull() == AppRoute.Settings) {
+                suppressDetailTransition = false
+                detailNavigator.push(AppRoute.CustomCommandSets)
+            } else if (backStack.lastOrNull() != AppRoute.CustomCommandSets) {
+                suppressNavTransition = false
+                backStack.add(AppRoute.CustomCommandSets)
+            }
+            onMacroEditorOpened()
         }
     }
     LaunchedEffect(openTerminal) {
@@ -583,9 +599,6 @@ fun AgentAppRoot(
                     ),
                 )
             },
-            onConversationCopyId = { conversation ->
-                copyConversationId(conversation.id)
-            },
             onConversationDelete = { conversation ->
                 conversationDeleteTarget = conversation
             },
@@ -721,6 +734,9 @@ fun AgentAppRoot(
         secondaryEntry<AppRoute.ConversationTitleSettings>(swipeDismiss, showTopBarBackButton) {
             ConversationTitleSettingsScreen(onBack = onPop)
         }
+        secondaryEntry<AppRoute.CustomCommandSets>(swipeDismiss, showTopBarBackButton) {
+            CustomCommandSetsScreen(onBack = onPop)
+        }
         secondaryEntry<AppRoute.AssistantOverlaySettings>(swipeDismiss, showTopBarBackButton) {
             AssistantOverlaySettingsScreen(onBack = onPop)
         }
@@ -740,6 +756,7 @@ fun AgentAppRoot(
                         is AgentSkillsAction.ToggleSkill -> skills.toggleSkill(action.skillId, action.enabled)
                         is AgentSkillsAction.DeleteSkill -> skills.deleteSkill(action.skillId)
                         is AgentSkillsAction.ReinstallBuiltin -> skills.reinstallBuiltin(action.skillId)
+                        AgentSkillsAction.RefreshSkills -> skills.refreshSkills()
                     }
                 },
             )
@@ -870,13 +887,11 @@ fun AgentAppRoot(
                                 "background" -> {
                                     if (RootAccess.isGranted && Build.MANUFACTURER.lowercase() in setOf("oppo", "realme", "oneplus")) {
                                         uiScope.launch(Dispatchers.IO) {
-                                            val title = shellQuote(resources.getString(R.string.app_name))
-                                            val pkgName = shellQuote(context.packageName)
                                             BoundedRootCommandExecutor(AndroidAgentLogger).use {
                                                 it.execute(
                                                     "am start --user current -n " +
                                                         "com.oplus.battery/com.oplus.powermanager.fuelgaue.PowerControlActivity " +
-                                                        "--es title $title --es pkgName $pkgName --es drainType APP",
+                                                        "--es title Eta --es pkgName io.github.mangi.eta --es drainType APP",
                                                 )
                                             }
                                         }
@@ -959,6 +974,29 @@ fun AgentAppRoot(
                         AgentSystemEnhanceAction.NavigateBack -> onPop()
                         AgentSystemEnhanceAction.RequestRoot -> { RootAccess.request(context) }
                         AgentSystemEnhanceAction.RefreshRoot -> { RootAccess.refresh(context) }
+                        AgentSystemEnhanceAction.RequestShizuku -> {
+                            val outcome = ShizukuAccess.requestPermission()
+                            val msg = when (outcome) {
+                                ShizukuAccess.RequestOutcome.REQUESTED -> "已发起 Shizuku 授权请求，请在弹窗中允许"
+                                ShizukuAccess.RequestOutcome.ALREADY_GRANTED -> "Shizuku 已授权"
+                                ShizukuAccess.RequestOutcome.BINDER_NOT_READY ->
+                                    "Shizuku 服务未连接：请先启动 Shizuku 应用（或检查其无线调试/root 状态）"
+                                ShizukuAccess.RequestOutcome.UNSUPPORTED -> "当前 Shizuku 版本不支持（需 v11+）"
+                                ShizukuAccess.RequestOutcome.FAILED -> "申请失败，请确认 Shizuku 正在运行"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                        AgentSystemEnhanceAction.RefreshShizuku -> {
+                            ShizukuAccess.refresh()
+                            val st = ShizukuAccess.state.value
+                            val msg = when {
+                                st.granted -> "Shizuku 已授权"
+                                st.binderAlive -> "Shizuku 已连接，尚未授权"
+                                st.installed -> "Shizuku 已安装但服务未连接"
+                                else -> "未检测到 Shizuku"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
                     }
                 },
             )
@@ -1929,6 +1967,7 @@ internal fun AppRoute.isSettingsDetailRoute(): Boolean = when (this) {
     AppRoute.WebToolsSettings,
     AppRoute.ImageGenSettings,
     AppRoute.ImageGenGallery,
+    AppRoute.CustomCommandSets,
     AppRoute.Skills,
     AppRoute.ScheduledTasks,
     is AppRoute.ScheduledTaskDetail,
@@ -1951,7 +1990,6 @@ internal fun AppRoute.isSettingsDetailRoute(): Boolean = when (this) {
     AppRoute.DataBackup,
     AppRoute.Memory,
     AppRoute.LinuxEnvironment,
-    AppRoute.LocalMagpie,
     AppRoute.SharedFolders,
     is AppRoute.LinuxFiles,
     AppRoute.ModelProviders,
