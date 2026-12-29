@@ -81,7 +81,7 @@ internal object MacroPlayer {
             height = size.second
         }
         val repeat = macro.repeat.coerceIn(1, 50)
-        val interval = macro.intervalMs.coerceIn(40L, 2_000L)
+        val interval = macro.intervalMs.coerceIn(0L, 2_000L)
         AndroidAgentLogger.info(
             "MACRO_PLAY_BEGIN id=${macro.id} target=$target displayId=$displayId " +
                 "size=${width}x${height} steps=${macro.steps.size} repeat=$repeat " +

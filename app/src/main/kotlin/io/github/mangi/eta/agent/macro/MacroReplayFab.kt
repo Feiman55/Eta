@@ -5,6 +5,8 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ViewConfiguration
@@ -21,10 +23,14 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * 每条宏独立开关对应的回放圆球：开 A 宏开关出球，点开软件后点球开始回放，再点球结束。
+ * 每条宏独立开关对应的回放圆球：开 A 宏开关出球，球内显示宏名首字，点球开始回放、再点球结束。
+ * 回放中仅以绿色描边区分，文字不变；长按关闭该宏开关并收起球。
  * 目标固定主屏（与「点开桌面软件再点球」一致）；虚拟屏回放走第二栏的「虚拟屏播放」。
  */
 internal object MacroReplayFab {
+    private const val FAB_DP = 32f
+    private const val LONG_PRESS_MS = 550L
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var observing = false
     private var appContext: Context? = null
@@ -35,11 +41,13 @@ internal object MacroReplayFab {
     private var boundMacroId: String? = null
     private var dragging = false
     private var moved = false
+    private var longPressed = false
     private var downX = 0f
     private var downY = 0f
     private var downLpX = 0
     private var downLpY = 0
     private var touchSlop = 12f
+    private val longPressRunnable = Runnable { onFabLongPress() }
 
     fun sync(context: Context, macroId: String?) {
         MacroOverlaySupport.bind(context)
@@ -80,8 +88,8 @@ internal object MacroReplayFab {
         windowManager = wm
 
         val fab = TextView(ctx).apply {
-            text = "宏"
-            textSize = 15f
+            text = initialForMacro(boundMacroId)
+            textSize = 10f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
@@ -89,13 +97,15 @@ internal object MacroReplayFab {
                 setColor(Color.argb(220, 70, 96, 150))
             }
         }
-        val container = FrameLayout(ctx).apply { addView(fab, FrameLayout.LayoutParams(dp(48f), dp(48f))) }
+        val container = FrameLayout(ctx).apply {
+            addView(fab, FrameLayout.LayoutParams(dp(FAB_DP), dp(FAB_DP)))
+        }
         fabView = fab
         fab.setOnTouchListener { _, event -> handleFabTouch(event) }
 
         val lp = WindowManager.LayoutParams(
-            dp(48f),
-            dp(48f),
+            dp(FAB_DP),
+            dp(FAB_DP),
             MacroOverlaySupport.overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
@@ -103,7 +113,7 @@ internal object MacroReplayFab {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             val (screenW, _) = MacroOverlaySupport.mainDisplaySize(context)
-            x = (screenW - dp(64f)).coerceAtLeast(0)
+            x = (screenW - dp(48f)).coerceAtLeast(0)
             y = dp(200f)
         }
         val added = runCatching { wm.addView(container, lp) }.onFailure { error ->
@@ -135,15 +145,23 @@ internal object MacroReplayFab {
         }
     }
 
+    private fun initialForMacro(id: String?): String {
+        val name = id?.let { MacroStore.find(it)?.name }?.trim().orEmpty()
+        val first = name.firstOrNull() ?: return "宏"
+        return first.uppercaseChar().toString()
+    }
+
     private fun updateFabText(playing: Boolean) {
+        val density = appContext?.resources?.displayMetrics?.density ?: 1f
+        val strokePx = (2f * density).roundToInt().coerceAtLeast(1)
         fabView?.apply {
-            text = if (playing) "■" else "宏"
+            text = initialForMacro(boundMacroId)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(
-                    if (playing) Color.argb(235, 190, 60, 60)
-                    else Color.argb(220, 70, 96, 150),
-                )
+                setColor(Color.argb(220, 70, 96, 150))
+                // 回放中只在圆球边缘加绿色描边，文字仍为宏名首字。
+                if (playing) setStroke(strokePx, Color.rgb(74, 222, 128))
+                else setStroke(0, Color.TRANSPARENT)
             }
         }
     }
@@ -157,17 +175,22 @@ internal object MacroReplayFab {
             MotionEvent.ACTION_DOWN -> {
                 dragging = true
                 moved = false
+                longPressed = false
                 downX = event.rawX
                 downY = event.rawY
                 downLpX = lp.x
                 downLpY = lp.y
+                mainHandler.postDelayed(longPressRunnable, LONG_PRESS_MS)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!dragging) return true
                 val dx = event.rawX - downX
                 val dy = event.rawY - downY
-                if (abs(dx) > touchSlop || abs(dy) > touchSlop) moved = true
+                if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
+                    moved = true
+                    mainHandler.removeCallbacks(longPressRunnable)
+                }
                 if (moved) {
                     lp.x = downLpX + dx.roundToInt()
                     lp.y = downLpY + dy.roundToInt()
@@ -178,15 +201,29 @@ internal object MacroReplayFab {
             MotionEvent.ACTION_UP -> {
                 if (!dragging) return true
                 dragging = false
-                if (!moved) onFabClick()
+                mainHandler.removeCallbacks(longPressRunnable)
+                if (!moved && !longPressed) onFabClick()
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
                 dragging = false
+                mainHandler.removeCallbacks(longPressRunnable)
                 return true
             }
             else -> return true
         }
+    }
+
+    /** 长按回放球 = 关闭这条宏的开关并收起球；正在回放则先中断。 */
+    private fun onFabLongPress() {
+        val context = appContext ?: return
+        if (rootView == null) return
+        longPressed = true
+        val id = boundMacroId
+        AndroidAgentLogger.info("MACRO_REPLAY_FAB_LONGPRESS action=CLOSE id=$id playing=${MacroPlayer.playingId.value != null}")
+        if (MacroPlayer.playingId.value != null) MacroPlayer.cancel()
+        MacroStore.setReplayFabMacro(context, null)
+        hide()
     }
 
     private fun onFabClick() {
@@ -207,6 +244,7 @@ internal object MacroReplayFab {
     }
 
     fun hide() {
+        mainHandler.removeCallbacks(longPressRunnable)
         val view = rootView ?: return
         val wm = windowManager
         if (wm != null) runCatching { wm.removeView(view) }
@@ -216,6 +254,9 @@ internal object MacroReplayFab {
         windowManager = null
         appContext = null
         boundMacroId = null
+        dragging = false
+        moved = false
+        longPressed = false
         AndroidAgentLogger.info("MACRO_REPLAY_FAB_HIDE")
     }
 }

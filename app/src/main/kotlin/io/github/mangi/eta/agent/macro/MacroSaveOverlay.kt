@@ -1,6 +1,8 @@
 package io.github.mangi.eta.agent.macro
 
 import android.content.Context
+import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -18,9 +20,18 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AndroidAgentLogger
 import kotlin.math.roundToInt
 
+/** 从 Eta 当前 Compose 主题解析出的保存窗配色。 */
+internal data class MacroSaveTheme(
+    val isDark: Boolean,
+    val cardBg: Int,
+    val textPrimary: Int,
+    val textSecondary: Int,
+    val accent: Int,
+)
+
 /**
  * 录制结束就地弹出的保存窗：不拉起 Eta 主界面，直接在悬浮层改名并保存。
- * 跟随当前主题配色，取消或保存后立即收起。
+ * 配色优先取 Eta 当前主题快照，缺省时按系统深/浅模式兜底，取消或保存后立即收起。
  */
 internal object MacroSaveOverlay {
     private var appContext: Context? = null
@@ -29,7 +40,7 @@ internal object MacroSaveOverlay {
 
     fun isShown(): Boolean = rootView != null
 
-    fun show(context: Context, draft: MacroDraft) {
+    fun show(context: Context, draft: MacroDraft, theme: MacroSaveTheme? = null) {
         if (draft.steps.isEmpty()) return
         hide()
         MacroOverlaySupport.bind(context)
@@ -46,21 +57,29 @@ internal object MacroSaveOverlay {
         val density = context.resources.displayMetrics.density
         val dp = { value: Float -> (value * density).roundToInt() }
 
-        val attrs = themed.theme.obtainStyledAttributes(
-            intArrayOf(
-                android.R.attr.colorBackgroundFloating,
-                android.R.attr.colorBackground,
-                android.R.attr.textColorPrimary,
-                android.R.attr.textColorSecondary,
-                android.R.attr.colorAccent,
-            ),
-        )
-        val cardBg = if (attrs.hasValue(0)) attrs.getColor(0, Color.WHITE)
-        else attrs.getColor(1, Color.WHITE)
-        val textPrimary = attrs.getColor(2, Color.WHITE)
-        val textSecondary = attrs.getColor(3, Color.LTGRAY)
-        val accent = attrs.getColor(4, Color.argb(255, 80, 150, 220))
-        attrs.recycle()
+        val systemDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val resolved = theme ?: if (systemDark) {
+            MacroSaveTheme(
+                isDark = true,
+                cardBg = Color.rgb(36, 36, 36),
+                textPrimary = Color.rgb(240, 240, 240),
+                textSecondary = Color.rgb(165, 165, 165),
+                accent = Color.rgb(124, 169, 255),
+            )
+        } else {
+            MacroSaveTheme(
+                isDark = false,
+                cardBg = Color.WHITE,
+                textPrimary = Color.rgb(28, 28, 28),
+                textSecondary = Color.rgb(102, 102, 102),
+                accent = Color.rgb(66, 133, 244),
+            )
+        }
+        val cardBg = resolved.cardBg
+        val textPrimary = resolved.textPrimary
+        val textSecondary = resolved.textSecondary
+        val accent = resolved.accent
 
         val dim = View(themed).apply {
             setBackgroundColor(Color.argb(150, 0, 0, 0))
@@ -93,6 +112,7 @@ internal object MacroSaveOverlay {
                 setText(initial)
                 setTextColor(textPrimary)
                 setHintTextColor(textSecondary)
+                backgroundTintList = ColorStateList.valueOf(accent)
                 this.inputType = inputType
                 textSize = 14f
             }
@@ -109,7 +129,7 @@ internal object MacroSaveOverlay {
         )
         val intervalInput = field(
             context.getString(R.string.macro_interval_label),
-            "120",
+            "0",
             InputType.TYPE_CLASS_NUMBER,
         )
         for (input in listOf(nameInput, repeatInput, intervalInput)) {
@@ -131,10 +151,12 @@ internal object MacroSaveOverlay {
         val cancel = Button(themed).apply {
             text = context.getString(android.R.string.cancel)
             setTextColor(textSecondary)
+            setBackgroundColor(Color.TRANSPARENT)
         }
         val save = Button(themed).apply {
             text = context.getString(R.string.macro_save)
             setTextColor(accent)
+            setBackgroundColor(Color.TRANSPARENT)
             setOnClickListener {
                 MacroStore.load(context)
                 val saved = MacroStore.save(
@@ -143,7 +165,7 @@ internal object MacroSaveOverlay {
                         id = "",
                         name = nameInput.text.toString(),
                         repeat = repeatInput.text.toString().toIntOrNull() ?: 1,
-                        intervalMs = intervalInput.text.toString().toLongOrNull() ?: 120L,
+                        intervalMs = intervalInput.text.toString().toLongOrNull() ?: 0L,
                         steps = draft.steps,
                         leadWaitMs = draft.leadWaitMs,
                         tailWaitMs = draft.tailWaitMs,
@@ -214,7 +236,7 @@ internal object MacroSaveOverlay {
         appContext = context.applicationContext
         windowManager = wm
         AndroidAgentLogger.info(
-            "MACRO_SAVE_OVERLAY_SHOW steps=${draft.steps.size} focusable=" +
+            "MACRO_SAVE_OVERLAY_SHOW steps=${draft.steps.size} dark=${resolved.isDark} focusable=" +
                 "${lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0}",
         )
     }

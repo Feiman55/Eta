@@ -5,6 +5,8 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ViewConfiguration
@@ -22,23 +24,29 @@ import kotlin.math.roundToInt
  * 平时不挂全屏采集窗，用户可先退回并打开目标应用；录制中由本球置于采集窗之上作为唯一停止入口。
  */
 internal object MacroRecordFab {
+    private const val FAB_DP = 32f
+    private const val LONG_PRESS_MS = 550L
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var appContext: Context? = null
     private var windowManager: WindowManager? = null
     private var rootView: FrameLayout? = null
     private var fabView: TextView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
+    private var saveTheme: MacroSaveTheme? = null
     private var recording = false
     private var dragging = false
     private var moved = false
+    private var longPressed = false
     private var downX = 0f
     private var downY = 0f
     private var downLpX = 0
     private var downLpY = 0
     private var touchSlop = 12f
+    private val longPressRunnable = Runnable { onFabLongPress() }
 
     fun isShown(): Boolean = rootView != null
 
-    fun show(context: Context): Boolean {
+    fun show(context: Context, theme: MacroSaveTheme? = null): Boolean {
         MacroOverlaySupport.bind(context)
         if (rootView != null) return true
         if (!MacroOverlaySupport.canOverlay(context)) {
@@ -55,11 +63,12 @@ internal object MacroRecordFab {
         touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
         appContext = context.applicationContext
         windowManager = wm
+        saveTheme = theme
         recording = false
 
         val fab = TextView(ctx).apply {
             text = "录"
-            textSize = 15f
+            textSize = 10f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
@@ -67,13 +76,15 @@ internal object MacroRecordFab {
                 setColor(Color.argb(220, 60, 130, 200))
             }
         }
-        val container = FrameLayout(ctx).apply { addView(fab, FrameLayout.LayoutParams(dp(48f), dp(48f))) }
+        val container = FrameLayout(ctx).apply {
+            addView(fab, FrameLayout.LayoutParams(dp(FAB_DP), dp(FAB_DP)))
+        }
         fabView = fab
         fab.setOnTouchListener { _, event -> handleTouch(event) }
 
         val lp = WindowManager.LayoutParams(
-            dp(48f),
-            dp(48f),
+            dp(FAB_DP),
+            dp(FAB_DP),
             MacroOverlaySupport.overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
@@ -81,7 +92,7 @@ internal object MacroRecordFab {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             val (screenW, _) = MacroOverlaySupport.mainDisplaySize(context)
-            x = (screenW - dp(64f)).coerceAtLeast(0)
+            x = (screenW - dp(48f)).coerceAtLeast(0)
             y = dp(140f)
         }
         val added = runCatching { wm.addView(container, lp) }.onFailure { error ->
@@ -131,17 +142,22 @@ internal object MacroRecordFab {
             MotionEvent.ACTION_DOWN -> {
                 dragging = true
                 moved = false
+                longPressed = false
                 downX = event.rawX
                 downY = event.rawY
                 downLpX = lp.x
                 downLpY = lp.y
+                mainHandler.postDelayed(longPressRunnable, LONG_PRESS_MS)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!dragging) return true
                 val dx = event.rawX - downX
                 val dy = event.rawY - downY
-                if (abs(dx) > touchSlop || abs(dy) > touchSlop) moved = true
+                if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
+                    moved = true
+                    mainHandler.removeCallbacks(longPressRunnable)
+                }
                 if (moved) {
                     lp.x = downLpX + dx.roundToInt()
                     lp.y = downLpY + dy.roundToInt()
@@ -152,15 +168,29 @@ internal object MacroRecordFab {
             MotionEvent.ACTION_UP -> {
                 if (!dragging) return true
                 dragging = false
-                if (!moved) onFabClick()
+                mainHandler.removeCallbacks(longPressRunnable)
+                if (!moved && !longPressed) onFabClick()
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
                 dragging = false
+                mainHandler.removeCallbacks(longPressRunnable)
                 return true
             }
             else -> return true
         }
+    }
+
+    /** 长按录制球 = 关闭录制球；正在采集则一并丢弃草稿，不弹保存窗。 */
+    private fun onFabLongPress() {
+        if (rootView == null) return
+        longPressed = true
+        AndroidAgentLogger.info("MACRO_RECORD_FAB_LONGPRESS action=CLOSE recording=$recording")
+        if (MacroRecorder.isActive()) {
+            MacroRecorder.stop()
+            MacroStore.consumeDraft()
+        }
+        hide()
     }
 
     private fun onFabClick() {
@@ -169,7 +199,7 @@ internal object MacroRecordFab {
             AndroidAgentLogger.info("MACRO_RECORD_FAB_CLICK action=STOP")
             MacroRecorder.stop()
             hide()
-            MacroSaveOverlay.show(context, MacroStore.consumeDraft())
+            MacroSaveOverlay.show(context, MacroStore.consumeDraft(), saveTheme)
         } else {
             AndroidAgentLogger.info("MACRO_RECORD_FAB_CLICK action=START")
             val started = MacroRecorder.start(context)
@@ -182,6 +212,7 @@ internal object MacroRecordFab {
     }
 
     fun hide() {
+        mainHandler.removeCallbacks(longPressRunnable)
         val view = rootView ?: return
         val wm = windowManager
         if (wm != null) runCatching { wm.removeView(view) }
@@ -190,7 +221,11 @@ internal object MacroRecordFab {
         layoutParams = null
         windowManager = null
         appContext = null
+        saveTheme = null
         recording = false
+        dragging = false
+        moved = false
+        longPressed = false
         MacroStore.setRecordFabShown(false)
         AndroidAgentLogger.info("MACRO_RECORD_FAB_HIDE")
     }

@@ -30,7 +30,8 @@ internal data class Macro(
     val id: String,
     val name: String,
     val repeat: Int = 1,
-    val intervalMs: Long = 120L,
+    /** 步骤间隔下限毫秒；0 表示完全按录制停顿回放。 */
+    val intervalMs: Long = 0L,
     val steps: List<MacroStep> = emptyList(),
     /** 开始采集到第一次按下的等待毫秒。 */
     val leadWaitMs: Long = 0L,
@@ -122,7 +123,7 @@ internal object MacroStore {
             id = macro.id.ifBlank { UUID.randomUUID().toString() },
             name = macro.name.trim().take(40).ifBlank { "Macro" },
             repeat = macro.repeat.coerceIn(1, 50),
-            intervalMs = macro.intervalMs.coerceIn(40L, 2_000L),
+            intervalMs = macro.intervalMs.coerceIn(0L, 2_000L),
             steps = macro.steps.take(MAX_STEPS),
         )
         val next = if (current.any { it.id == normalized.id }) {
@@ -201,7 +202,7 @@ internal object MacroStore {
                     id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
                     name = obj.optString("name").ifBlank { "Macro" },
                     repeat = obj.optInt("repeat", 1).coerceIn(1, 50),
-                    intervalMs = obj.optLong("intervalMs", 120L).coerceIn(40L, 2_000L),
+                    intervalMs = obj.optLong("intervalMs", 0L).coerceIn(0L, 2_000L),
                     steps = steps,
                     leadWaitMs = obj.optLong("leadWaitMs", 0L).coerceIn(0L, 10_000L),
                     tailWaitMs = obj.optLong("tailWaitMs", 0L).coerceIn(0L, 10_000L),

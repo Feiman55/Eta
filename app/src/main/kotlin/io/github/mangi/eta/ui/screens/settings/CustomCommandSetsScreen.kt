@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -41,6 +42,8 @@ import io.github.mangi.eta.agent.macro.MacroDraft
 import io.github.mangi.eta.agent.macro.MacroOverlaySupport
 import io.github.mangi.eta.agent.macro.MacroPlayer
 import io.github.mangi.eta.agent.macro.MacroRecordFab
+import io.github.mangi.eta.agent.macro.MacroSaveOverlay
+import io.github.mangi.eta.agent.macro.MacroSaveTheme
 import io.github.mangi.eta.agent.macro.MacroReplayFab
 import io.github.mangi.eta.agent.macro.MacroRecorder
 import io.github.mangi.eta.agent.macro.MacroStore
@@ -50,6 +53,7 @@ import io.github.mangi.eta.agent.runtime.AgentRuntimeService
 import io.github.mangi.eta.agent.virtualdisplay.ManualVirtualDisplayGrant
 import io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayController
 import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.ui.app.LocalResolvedDarkMode
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.FooterHint
 import io.github.mangi.eta.ui.components.ScaffoldPage
@@ -115,11 +119,13 @@ internal fun CustomCommandSetsScreen(
     val draft by MacroStore.draft.collectAsStateWithLifecycle(initialValue = MacroDraft())
     val recordFabShown by MacroStore.recordFabShown
         .collectAsStateWithLifecycle(initialValue = false)
+    val resolvedDarkMode = LocalResolvedDarkMode.current
+    val currentColorScheme = MiuixTheme.colorScheme
 
     var editingMacro by remember { mutableStateOf<Macro?>(null) }
     val editName = remember { TextFieldState("") }
     val editRepeat = remember { TextFieldState("1") }
-    val editInterval = remember { TextFieldState("120") }
+    val editInterval = remember { TextFieldState("0") }
 
     LaunchedEffect(Unit) {
         MacroStore.load(context)
@@ -140,7 +146,7 @@ internal fun CustomCommandSetsScreen(
                 id = "",
                 name = context.getString(R.string.macro_default_name),
                 repeat = 1,
-                intervalMs = 120L,
+                intervalMs = 0L,
                 steps = draft.steps,
                 leadWaitMs = draft.leadWaitMs,
                 tailWaitMs = draft.tailWaitMs,
@@ -371,7 +377,7 @@ internal fun CustomCommandSetsScreen(
                             val target = editingMacro
                             if (target != null) {
                                 val repeatValue = editRepeat.text.toString().toIntOrNull() ?: 1
-                                val intervalValue = editInterval.text.toString().toLongOrNull() ?: 120L
+                                val intervalValue = editInterval.text.toString().toLongOrNull() ?: 0L
                                 val saved = MacroStore.save(
                                     context,
                                     target.copy(
@@ -485,14 +491,27 @@ internal fun CustomCommandSetsScreen(
                                         R.string.macro_record_unavailable,
                                         Toast.LENGTH_SHORT,
                                     ).show()
-                                } else if (MacroRecordFab.show(context)) {
-                                    onBack()
                                 } else {
-                                    Toast.makeText(
-                                        context,
-                                        R.string.macro_record_unavailable,
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
+                                    val theme = MacroSaveTheme(
+                                        isDark = resolvedDarkMode,
+                                        cardBg = currentColorScheme.surfaceVariant.toArgb(),
+                                        textPrimary = currentColorScheme.onSurface.toArgb(),
+                                        textSecondary = currentColorScheme.onSurfaceVariantSummary.toArgb(),
+                                        accent = currentColorScheme.primary.toArgb(),
+                                    )
+                                    if (MacroRecordFab.show(context, theme)) {
+                                        // 留在第二栏不切页，只把 Eta 压回桌面，方便打开目标应用后点球录制。
+                                        val home = Intent(Intent.ACTION_MAIN)
+                                            .addCategory(Intent.CATEGORY_HOME)
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        runCatching { context.startActivity(home) }
+                                    } else {
+                                        Toast.makeText(
+                                            context,
+                                            R.string.macro_record_unavailable,
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
                                 }
                             },
                         )
@@ -516,34 +535,37 @@ internal fun CustomCommandSetsScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .padding(horizontal = 10.dp, vertical = 2.dp),
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
-                    Text(
-                        text = macro.name,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MiuixTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = stringResource(R.string.macro_steps_info, macro.steps.size) +
-                            " · x${macro.repeat} · ${macro.intervalMs}ms",
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = stringResource(R.string.macro_replay_fab_switch),
-                            fontSize = 13.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.weight(1f),
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = macro.name,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MiuixTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = stringResource(R.string.macro_steps_info, macro.steps.size) +
+                                    " · x${macro.repeat} · ${macro.intervalMs}ms",
+                                fontSize = 10.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = stringResource(R.string.macro_replay_fab_switch),
+                                fontSize = 10.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                maxLines = 1,
+                            )
+                        }
                         Switch(
                             checked = replayFabMacroId == macro.id,
                             onCheckedChange = { checked ->
@@ -553,7 +575,6 @@ internal fun CustomCommandSetsScreen(
                             },
                         )
                     }
-                    Spacer(Modifier.height(6.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(
                             text = stringResource(R.string.macro_play_main),
@@ -602,8 +623,7 @@ internal fun CustomCommandSetsScreen(
                                 }
                             },
                         )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Spacer(Modifier.width(4.dp))
                         TextButton(
                             text = stringResource(R.string.macro_edit),
                             onClick = { editingMacro = macro },
