@@ -1703,14 +1703,11 @@
   <string name="rapid_default_name">連點</string>
   <string name="rapid_edit_title">編輯連點</string>
   <string name="rapid_loop_label">循環次數（1-50）</string>
-  <string name="rapid_press_min_label">按壓下限毫秒</string>
-  <string name="rapid_press_max_label">按壓上限毫秒</string>
+  <string name="rapid_name_label">技能名稱</string>
+  <string name="rapid_loop_short_label">循環</string>
   <string name="rapid_step_index">第 %1$d 步</string>
-  <string name="rapid_step_hint">間隔 40-5000ms · 抖動 0-30px</string>
-  <string name="rapid_step_wait_label">本步間隔毫秒（40-5000）</string>
-  <string name="rapid_step_jitter_label">抖動半徑像素（0-30）</string>
+  <string name="rapid_interval_short_label">間隔</string>
+  <string name="rapid_jitter_short_label">抖動</string>
   <string name="rapid_step_retake">重取</string>
   <string name="rapid_add_step">+ 新增一步</string>
-  <string name="rapid_batch_wait">批次設間隔</string>
-  <string name="rapid_batch_wait_label">統一間隔毫秒（40-5000）</string>
 </resources>

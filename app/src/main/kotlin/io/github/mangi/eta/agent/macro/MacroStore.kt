@@ -46,7 +46,7 @@ internal object MacroDefaults {
     const val PRESS_MIN_MS = 40L
     const val PRESS_MAX_MS = 90L
     const val MAX_LOOP = 50
-    const val DEFAULT_RAPID_LOOP = 50
+    const val DEFAULT_RAPID_LOOP = 1
 
     fun rapidStep(x: Float, y: Float, jitterPx: Int = JITTER_RADIUS_PX, waitMs: Long = RAPID_WAIT_MS): MacroStep =
         MacroStep(

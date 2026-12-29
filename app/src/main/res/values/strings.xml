@@ -1827,14 +1827,11 @@
   <string name="rapid_default_name">Rapid tap</string>
   <string name="rapid_edit_title">Edit rapid tap</string>
   <string name="rapid_loop_label">Loop count (1-50)</string>
-  <string name="rapid_press_min_label">Min press (ms)</string>
-  <string name="rapid_press_max_label">Max press (ms)</string>
+  <string name="rapid_name_label">Skill name</string>
+  <string name="rapid_loop_short_label">Loops</string>
   <string name="rapid_step_index">Step %1$d</string>
-  <string name="rapid_step_hint">Wait 40-5000ms · jitter 0-30px</string>
-  <string name="rapid_step_wait_label">Step wait (40-5000 ms)</string>
-  <string name="rapid_step_jitter_label">Jitter radius (0-30 px)</string>
+  <string name="rapid_interval_short_label">Wait</string>
+  <string name="rapid_jitter_short_label">Jitter</string>
   <string name="rapid_step_retake">Retake</string>
   <string name="rapid_add_step">+ Add step</string>
-  <string name="rapid_batch_wait">Apply wait to all</string>
-  <string name="rapid_batch_wait_label">Uniform wait (40-5000 ms)</string>
 </resources>

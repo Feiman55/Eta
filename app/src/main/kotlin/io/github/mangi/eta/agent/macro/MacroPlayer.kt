@@ -58,9 +58,17 @@ internal object MacroPlayer {
         mutablePlayingId.value = macro.id
         val appContext = context.applicationContext
         thread(name = "eta-macro-play", isDaemon = true) {
-            val result = runPlayback(appContext, macro, target)
-            mutablePlayingId.value = null
-            running.set(false)
+            val result = try {
+                runPlayback(appContext, macro, target)
+            } catch (error: Throwable) {
+                AndroidAgentLogger.warn(
+                    "MACRO_PLAY_CRASH id=${macro.id} type=${error.javaClass.simpleName}",
+                )
+                MacroPlayResult.FAILED
+            } finally {
+                mutablePlayingId.value = null
+                running.set(false)
+            }
             mainHandler.post { onFinished(result) }
         }
         return true
@@ -200,15 +208,22 @@ internal object MacroPlayer {
         }
         val displayArg = if (displayId == Display.DEFAULT_DISPLAY) "" else "-d $displayId "
         val cmd = "input ${displayArg}tap $x $y"
-        val exec = BoundedRootCommandExecutor(
-            AndroidAgentLogger,
-            rootAvailable = { RootAccess.isGranted },
-        )
-        val shellOk = try {
-            exec.execute(cmd, timeoutMillis = 5_000L).ok
-        } finally {
-            exec.close()
-        }
+        // 回落通道整段异常兜底：任何异常折算为单步失败，不中断回放状态机。
+        val shellOk = runCatching {
+            val exec = BoundedRootCommandExecutor(
+                AndroidAgentLogger,
+                rootAvailable = { RootAccess.isGranted },
+            )
+            try {
+                exec.execute(cmd, timeoutMillis = 5_000L).ok
+            } finally {
+                exec.close()
+            }
+        }.onFailure { error ->
+            AndroidAgentLogger.warn(
+                "MACRO_PLAY_FALLBACK_ERROR round=$round index=$index type=${error.javaClass.simpleName}",
+            )
+        }.getOrDefault(false)
         if (!shellOk) {
             AndroidAgentLogger.warn(
                 "MACRO_PLAY_FALLBACK_FAIL round=$round index=$index displayId=$displayId cmd=$cmd",
@@ -346,15 +361,22 @@ internal object MacroPlayer {
         } else {
             "input ${displayArg}swipe $x $y $x2 $y2 $duration"
         }
-        val exec = BoundedRootCommandExecutor(
-            AndroidAgentLogger,
-            rootAvailable = { RootAccess.isGranted },
-        )
-        val shellOk = try {
-            exec.execute(cmd, timeoutMillis = 5_000L).ok
-        } finally {
-            exec.close()
-        }
+        // 回落通道整段异常兜底：任何异常折算为单步失败，不中断回放状态机。
+        val shellOk = runCatching {
+            val exec = BoundedRootCommandExecutor(
+                AndroidAgentLogger,
+                rootAvailable = { RootAccess.isGranted },
+            )
+            try {
+                exec.execute(cmd, timeoutMillis = 5_000L).ok
+            } finally {
+                exec.close()
+            }
+        }.onFailure { error ->
+            AndroidAgentLogger.warn(
+                "MACRO_PLAY_FALLBACK_ERROR round=$round index=$index type=${error.javaClass.simpleName}",
+            )
+        }.getOrDefault(false)
         if (!shellOk) {
             AndroidAgentLogger.warn(
                 "MACRO_PLAY_FALLBACK_FAIL round=$round index=$index type=${step.type} " +
