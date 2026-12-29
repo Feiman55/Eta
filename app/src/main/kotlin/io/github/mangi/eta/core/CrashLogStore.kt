@@ -34,7 +34,7 @@ internal object CrashLogStore {
     /** 事件驱动逐条刷盘：无定时器、无后台线程，短命进程退出也不丢最新几行。 */
     private const val FLUSH_TRIM_HEADROOM_BYTES = 8 * 1024
     /** 一键复制时优先保证最新的面包屑排在最前且体积可控，避免粘贴被截断。 */
-    private const val BUNDLE_BREADCRUMBS = 80
+    private const val BUNDLE_BREADCRUMBS = 120
     private const val BUNDLE_REPORT_CHARS = 4_000
     private const val MAX_EXIT_TRACE_BYTES = 16 * 1024
     private const val GUARD_PREFS = "eta_crash_log_guard"

@@ -5,9 +5,11 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.os.Handler
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Display
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.RoundedCorner
 import android.view.View
 import android.view.WindowInsets
@@ -105,6 +107,7 @@ internal class AgentRuntimeOverlayHost(
     private val capsuleYielded = mutableStateOf(false)
     private val restoreCapsule = Runnable { setCapsuleYielded(false) }
     private val autoSideParkRunnable = Runnable { maybeAutoParkForVirtualDisplay() }
+    private var lastStageTouchLogMs = 0L
 
     private val spatialState by lazy {
         val loaded = dockStore.load()
@@ -155,14 +158,29 @@ internal class AgentRuntimeOverlayHost(
             )
         }
 
-        override fun yieldCapsule() = setCapsuleYielded(true)
+        override fun yieldCapsule() {
+            if (virtualDisplayState.value.active) {
+                AndroidAgentLogger.info("VD_STAGE_YIELD action=YIELD caller=${yieldCaller()}")
+            }
+            setCapsuleYielded(true)
+        }
 
         override fun scheduleCapsuleRestore(delayMs: Long) {
+            if (virtualDisplayState.value.active) {
+                AndroidAgentLogger.info(
+                    "VD_STAGE_YIELD action=RESTORE_SCHEDULE delayMs=$delayMs caller=${yieldCaller()}",
+                )
+            }
             mainHandler.removeCallbacks(restoreCapsule)
             mainHandler.postDelayed(restoreCapsule, delayMs)
         }
 
-        override fun cancelRestore() = mainHandler.removeCallbacks(restoreCapsule)
+        override fun cancelRestore() {
+            if (virtualDisplayState.value.active) {
+                AndroidAgentLogger.info("VD_STAGE_YIELD action=RESTORE_CANCEL caller=${yieldCaller()}")
+            }
+            mainHandler.removeCallbacks(restoreCapsule)
+        }
     }
 
     var overlayState: AgentOverlayState
@@ -280,6 +298,7 @@ internal class AgentRuntimeOverlayHost(
         val active = virtualDisplayState.value.active
         AndroidAgentLogger.info("MANUAL_VD_STAGE show attached=$attached active=$active")
         if (attached && active) expandCapsule()
+        logStageFlags("SHOW", null)
     }
 
     fun showAmbient() {
@@ -308,7 +327,9 @@ internal class AgentRuntimeOverlayHost(
         spatialState.snapToAnchor(startAnchor, virtualDisplayState.value.active)
 
         // ── 1. 常驻全屏视觉舞台：统一渲染边缘流光与多态浮窗，尺寸永不改变，彻底告别扩缩窗跳帧 ──
-        val stage = createOverlayComposeView {
+        val stage = createOverlayComposeView(
+            onTouchDown = ::logStageTouch,
+        ) {
             val controlRunId = currentDisplayedRun()?.runId
             Box(modifier = Modifier.fillMaxSize()) {
                 AgentOverlayGlow(
@@ -650,7 +671,13 @@ internal class AgentRuntimeOverlayHost(
             }
             if (stageLp.flags != nextStageFlags) {
                 stageLp.flags = nextStageFlags
-                updateViewLayoutSafely(wm, stage, stageLp, "runtime_stage_flags_update_failed")
+                val updateOk = runCatching { wm.updateViewLayout(stage, stageLp) }
+                    .onFailure { throwable ->
+                        AndroidAgentLogger.warnThrottled("runtime_stage_flags_update_failed") {
+                            "Agent runtime overlay layout update failed: type=${throwable.safeLogType()}"
+                        }
+                    }.isSuccess
+                logStageFlags("SYNC", updateOk)
             }
         }
 
@@ -713,6 +740,44 @@ internal class AgentRuntimeOverlayHost(
             proxy.systemGestureExclusionRects = emptyList()
         }
     }
+
+    /** [临时诊断] 记录全屏舞台窗口触摸标志与让路状态，用于定位虚拟屏触摸穿透。 */
+    private fun logStageFlags(tag: String, updateOk: Boolean?) {
+        val lp = stageParams
+        val snap = virtualDisplayState.value
+        AndroidAgentLogger.info(
+            "VD_STAGE_FLAGS tag=$tag attached=${capsuleView?.isAttachedToWindow} " +
+                "type=${lp?.type} expanded=${capsuleExpanded.value} yielded=${capsuleYielded.value} " +
+                "collapsing=$isCollapsingStage flying=${gestureEngine.isAnimatingFlight} " +
+                "touchable=${capsuleExpanded.value && !capsuleYielded.value} " +
+                "flags=0x${lp?.flags?.toString(16).orEmpty()} updateOk=$updateOk " +
+                "proxyFlags=0x${touchProxyParams?.flags?.toString(16).orEmpty()} " +
+                "vdActive=${snap.active} vdId=${snap.displayId}",
+        )
+    }
+
+    /** [临时诊断] 虚拟屏活跃时限频记录舞台是否收到 ACTION_DOWN，区分系统层与 Compose 层。 */
+    private fun logStageTouch(event: MotionEvent) {
+        if (!virtualDisplayState.value.active) return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastStageTouchLogMs < 1_000L) return
+        lastStageTouchLogMs = now
+        val lp = stageParams
+        AndroidAgentLogger.info(
+            "VD_STAGE_TOUCH raw=(${event.rawX.toInt()},${event.rawY.toInt()}) " +
+                "attached=${capsuleView?.isAttachedToWindow} expanded=${capsuleExpanded.value} " +
+                "yielded=${capsuleYielded.value} " +
+                "touchable=${capsuleExpanded.value && !capsuleYielded.value} " +
+                "flags=0x${lp?.flags?.toString(16).orEmpty()}",
+        )
+    }
+
+    private fun yieldCaller(): String =
+        Throwable().stackTrace.firstOrNull {
+            it.className.startsWith("io.github.mangi.eta") &&
+                it.className != AgentRuntimeOverlayHost::class.java.name
+        }?.let { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
+            ?: "unknown"
 
     private fun updateViewLayoutSafely(
         wm: WindowManager,
@@ -787,8 +852,16 @@ internal class AgentRuntimeOverlayHost(
         }
     }
 
-    private fun createOverlayComposeView(content: @Composable () -> Unit): ComposeView =
-        ComposeView(overlayContext()).apply {
+    private fun createOverlayComposeView(
+        onTouchDown: (MotionEvent) -> Unit = {},
+        content: @Composable () -> Unit,
+    ): ComposeView =
+        object : ComposeView(overlayContext()) {
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                if (event.action == MotionEvent.ACTION_DOWN) onTouchDown(event)
+                return super.dispatchTouchEvent(event)
+            }
+        }.apply {
             setViewTreeLifecycleOwner(lifecycleOwner)
             setViewTreeSavedStateRegistryOwner(savedStateRegistryOwner)
             setContent {
