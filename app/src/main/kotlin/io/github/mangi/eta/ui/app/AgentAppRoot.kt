@@ -189,6 +189,8 @@ fun AgentAppRoot(
     openSpeechSettings: Boolean = false,
     openTerminal: Boolean = false,
     openMcpServerHost: Boolean = false,
+    openMacroEditor: Boolean = false,
+    onMacroEditorOpened: () -> Unit = {},
     onTerminalOpened: () -> Unit = {},
     onSpeechSettingsOpened: () -> Unit = {},
     onMcpServerHostOpened: () -> Unit = {},
@@ -259,6 +261,18 @@ fun AgentAppRoot(
                 backStack.add(AppRoute.SpeechSettings)
             }
             onSpeechSettingsOpened()
+        }
+    }
+    LaunchedEffect(openMacroEditor) {
+        if (openMacroEditor) {
+            if (isSettingsDualPane && backStack.lastOrNull() == AppRoute.Settings) {
+                suppressDetailTransition = false
+                detailNavigator.push(AppRoute.CustomCommandSets)
+            } else if (backStack.lastOrNull() != AppRoute.CustomCommandSets) {
+                suppressNavTransition = false
+                backStack.add(AppRoute.CustomCommandSets)
+            }
+            onMacroEditorOpened()
         }
     }
     LaunchedEffect(openTerminal) {
