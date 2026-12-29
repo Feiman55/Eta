@@ -28,9 +28,6 @@ sealed interface AppRoute : NavKey {
     data object ImageGenGallery : AppRoute
 
     @Serializable
-    data object CustomCommandSets : AppRoute
-
-    @Serializable
     data object Skills : AppRoute
 
     @Serializable
@@ -101,6 +98,9 @@ sealed interface AppRoute : NavKey {
 
     @Serializable
     data object LinuxEnvironment : AppRoute
+
+    @Serializable
+    data object LocalMagpie : AppRoute
 
     @Serializable
     data object SharedFolders : AppRoute

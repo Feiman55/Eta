@@ -56,7 +56,6 @@ internal object ConversationMarkdownExporter {
             SystemNoticeCode.ModelRetry -> noticeModelRetry
             SystemNoticeCode.RuntimeFailed -> noticeRuntimeFailed
             SystemNoticeCode.Interrupted -> noticeInterrupted
-            SystemNoticeCode.ScreenRead -> "屏幕文字记录"
         }
     }
 
@@ -117,6 +116,8 @@ internal object ConversationMarkdownExporter {
             command?.takeIf { it.isNotBlank() }?.let { raw ->
                 val formatted = io.github.mangi.eta.agent.terminal.files.FileActivityPayload
                     .decode(raw)?.toMarkdownBlock()
+                    ?: io.github.mangi.eta.agent.media.ToolImageActivityPayload
+                        .decode(raw)?.toMarkdownSummary()
                     ?: raw
                 if (formatted.isNotBlank()) add(formatted)
             }
@@ -129,10 +130,16 @@ internal object ConversationMarkdownExporter {
         is ToolSummaryMessageUi -> listOf(labels.toolsLineFormat.format(tools.joinToString(", ")))
             .toBlockquote()
 
-        is SystemNoticeMessageUi -> buildList {
-            add(labels.notice(code))
-            detail?.takeIf { it.isNotBlank() }?.let(::add)
-        }.toBlockquote()
+        is SystemNoticeMessageUi -> if (
+            code == SystemNoticeCode.ModelRetry && retryInfo?.recovered == true
+        ) {
+            null
+        } else {
+            buildList {
+                add(labels.notice(code))
+                detail?.takeIf { it.isNotBlank() }?.let(::add)
+            }.toBlockquote()
+        }
 
         else -> null
     }

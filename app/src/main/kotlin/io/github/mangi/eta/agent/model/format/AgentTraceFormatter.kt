@@ -117,8 +117,8 @@ internal class AgentTraceFormatter {
             AgentSubagentToolCatalog.TOOL_NAME -> summarizeSubagentArguments(toolCall.argumentsJson)
             AgentSubagentToolCatalog.LEGACY_PROFILE_TOOL_NAME -> summarizeSubagentProfileArguments(toolCall.argumentsJson)
             AgentConversationToolCatalog.READ_HISTORY ->
-                AppStrings.get(R.string.trace_arg_read_history, "读取当前会话历史")
-            "memory_get", "character_memory_get", "memory_write", "character_memory_write" ->
+                AppStrings.get(R.string.trace_arg_read_history, "读取会话历史")
+            in AgentPersonalResultFormatter.MEMORY_AND_MIND_TOOLS ->
                 AgentPersonalResultFormatter.summarizeArguments(toolCall.name, toolCall.argumentsJson)
                     ?: AppStrings.get(R.string.trace_arg_memory_fallback, "记忆")
             "skills_list" -> AppStrings.get(R.string.trace_arg_skills_list, "查看技能列表")
@@ -127,7 +127,6 @@ internal class AgentTraceFormatter {
             "skills_list_curated" -> AppStrings.get(R.string.trace_arg_skills_list_curated, "浏览精选技能")
             "skills_inspect_github" -> AppStrings.get(R.string.trace_arg_skills_inspect_github, "查看技能详情")
             "skills_install_from_github" -> AppStrings.get(R.string.trace_arg_skills_install_from_github, "安装技能")
-            "skills_save" -> "固化技能"
             McpCatalogTools.SEARCH_TOOL -> summarizeQueryArguments(
                 AppStrings.get(R.string.trace_arg_mcp_search_tools, "检索 MCP 工具"),
                 toolCall.argumentsJson,
@@ -165,6 +164,10 @@ internal class AgentTraceFormatter {
             GeneratedImageActivityPayload.initialFromArguments(toolCall.argumentsJson)?.encode()
         } else if (toolCall.name in AgentFileToolCatalog.names) {
             FileActivityPayload.initialFromArguments(toolCall.name, toolCall.argumentsJson)?.encodeForWire()
+        } else if (toolCall.name in AgentPersonalResultFormatter.EXPANDABLE_PREVIEW_TOOLS) {
+            AgentPersonalResultFormatter.formatExpandablePreview(toolCall.name, toolCall.argumentsJson)
+                ?.takeIf { it.isNotBlank() && it.length <= MAX_DISPLAY_COMMAND_CHARS }
+                ?.redactDisplaySecrets()
         } else if (toolCall.name in AgentTerminalToolCatalog.names || toolCall.name == "run_command") {
             runCatching {
                 JSONObject(toolCall.argumentsJson)
@@ -767,9 +770,6 @@ internal class AgentTraceFormatter {
                     )
                 }
                 isEmpty() -> add(AppStrings.get(R.string.trace_res_done, "完成"))
-            }
-            if (json.optBoolean("truncated") || json.optBoolean("has_more")) {
-                add(AppStrings.get(R.string.trace_res_has_more, "还有更多"))
             }
             if (json.optBoolean("partial") || json.optBoolean("scan_limited")) {
                 add(AppStrings.get(R.string.trace_res_partial_scope, "采集范围有限"))

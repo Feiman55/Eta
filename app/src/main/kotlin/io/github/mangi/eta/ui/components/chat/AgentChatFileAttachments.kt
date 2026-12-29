@@ -8,7 +8,10 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,7 +38,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
@@ -45,13 +48,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -63,11 +70,8 @@ import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.model.AgentFileReference
 import io.github.mangi.eta.agent.model.AgentFileReferenceKind
-import io.github.mangi.eta.agent.model.AgentToolProfile
-import io.github.mangi.eta.agent.model.AgentToolProfileStore
 import io.github.mangi.eta.ui.model.PendingFileReferenceUi
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
@@ -79,17 +83,18 @@ import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.glass.GlassTransformPopup
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
+import top.yukonga.miuix.kmp.glass.glassPress
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import io.github.mangi.eta.ui.components.rememberSymbolVector
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
-import top.yukonga.miuix.kmp.icon.symbol.Ai
 import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.File
 import top.yukonga.miuix.kmp.icon.symbol.Folder
 import top.yukonga.miuix.kmp.icon.symbol.Image
-import top.yukonga.miuix.kmp.icon.symbol.Rocket
+import top.yukonga.miuix.kmp.icon.symbol.Link
+import top.yukonga.miuix.kmp.icon.symbol.Widget
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
@@ -192,6 +197,7 @@ internal fun rememberInputBarPopupLayout(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun AgentAttachmentPickerButton(
     glassBackdrop: Backdrop?,
@@ -200,9 +206,12 @@ internal fun AgentAttachmentPickerButton(
     onAttachFiles: (List<String>) -> Unit,
     onAttachFolder: (String) -> Unit,
     onAttachFilePath: (String) -> Unit,
+    onTriggerReference: (() -> Unit)? = null,
+    onTriggerCommand: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     var showPopup by remember { mutableStateOf(false) }
     var showPathDialog by remember { mutableStateOf(false) }
     val pathInputState = remember { TextFieldState() }
@@ -234,12 +243,6 @@ internal fun AgentAttachmentPickerButton(
         if (uri != null) onAttachFolder(uri.toString())
     }
 
-    val currentToolProfile by AgentToolProfileStore.activeProfile.collectAsStateWithLifecycle()
-    val toolProfileSection = stringResource(R.string.tool_profile_section_title)
-    val toolProfileOptions = listOf(
-        AgentToolProfile.ALL to stringResource(R.string.tool_profile_all_label),
-        AgentToolProfile.PURE_CHAT to stringResource(R.string.tool_profile_pure_chat_label),
-    )
     val options = listOf(
         stringResource(R.string.attachment_image),
         stringResource(R.string.attachment_file),
@@ -266,12 +269,11 @@ internal fun AgentAttachmentPickerButton(
         anchorBottomPx = buttonBottomPx,
         measuredHeightPx = measuredPopupHeightPx,
     )
+    val buttonInteractionSource = remember { MutableInteractionSource() }
     Box(modifier = modifier) {
-        IconButton(
-            onClick = { showPopup = true },
-            minWidth = 34.dp,
-            minHeight = 34.dp,
+        Box(
             modifier = Modifier
+                .size(34.dp)
                 .glassPopupAnchor(
                     anchor = popupAnchor,
                     cornerRadius = 17.dp,
@@ -280,7 +282,24 @@ internal fun AgentAttachmentPickerButton(
                     val bounds = it.boundsInWindow()
                     buttonTopPx = bounds.top
                     buttonBottomPx = bounds.bottom
-                },
+                }
+                .clip(CircleShape)
+                .glassPress(buttonInteractionSource)
+                .combinedClickable(
+                    interactionSource = buttonInteractionSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = { showPopup = true },
+                    onLongClick = if (onTriggerCommand != null) {
+                        {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onTriggerCommand()
+                        }
+                    } else {
+                        null
+                    },
+                ),
+            contentAlignment = Alignment.Center,
         ) {
             Icon(
                 painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
@@ -298,10 +317,8 @@ internal fun AgentAttachmentPickerButton(
             rememberSymbolVector(MiuixIcons.Symbol.Folder),
             rememberSymbolVector(MiuixIcons.Symbol.Edit),
         )
-        val profileIcons = listOf(
-            rememberSymbolVector(MiuixIcons.Symbol.Rocket),
-            rememberSymbolVector(MiuixIcons.Symbol.Ai),
-        )
+        val referenceIcon = rememberSymbolVector(MiuixIcons.Symbol.Link)
+        val commandIcon = rememberSymbolVector(MiuixIcons.Symbol.Widget)
         TopLayer {
             GlassTransformPopup(
                 show = showPopup,
@@ -320,17 +337,6 @@ internal fun AgentAttachmentPickerButton(
                     )
                 },
             ) {
-                toolProfileOptions.forEachIndexed { index, (profile, label) ->
-                    GlassPopupItem(
-                        text = "$toolProfileSection · $label",
-                        icon = profileIcons[index],
-                        selected = currentToolProfile == profile,
-                        onClick = {
-                            showPopup = false
-                            AgentToolProfileStore.select(profile)
-                        },
-                    )
-                }
                 options.forEachIndexed { index, option ->
                     GlassPopupItem(
                         text = option,
@@ -340,6 +346,31 @@ internal fun AgentAttachmentPickerButton(
                             onSelectOption(index)
                         },
                     )
+                }
+                if (onTriggerReference != null || onTriggerCommand != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    if (onTriggerReference != null) {
+                        GlassPopupItem(
+                            text = "引用上下文 (@)",
+                            icon = referenceIcon,
+                            onClick = {
+                                showPopup = false
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onTriggerReference()
+                            },
+                        )
+                    }
+                    if (onTriggerCommand != null) {
+                        GlassPopupItem(
+                            text = "快捷命令 (/)",
+                            icon = commandIcon,
+                            onClick = {
+                                showPopup = false
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onTriggerCommand()
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -415,7 +446,7 @@ internal fun PendingFileReferenceStrip(
                     .height(42.dp)
                     .widthIn(max = 250.dp)
                     .squircleSurface(
-                        color = MiuixTheme.colorScheme.surfaceContainerHigh,
+                        color = MiuixTheme.colorScheme.surfaceContainer,
                         cornerRadius = 12.dp,
                     )
                     .squircleBorder(
@@ -491,32 +522,57 @@ internal fun Modifier.attachmentItemEntrance(): Modifier = composed {
     }
 }
 
+/**
+ * 已发送文件附件与图片附件保持同一排布语言：独立于文字气泡上方右对齐，
+ * 避免在宽文字气泡左上角形成卡片套娃与大片留白。
+ */
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 internal fun SentFileReferenceFlow(
     references: List<AgentFileReference>,
+    assistantOverlay: Boolean = false,
+    overlaySurfaceColor: Color = MiuixTheme.colorScheme.surfaceContainer,
+    highlightBorder: Boolean = false,
+    highlightColor: Color = MiuixTheme.colorScheme.primary,
     modifier: Modifier = Modifier,
 ) {
+    val cornerRadius = if (assistantOverlay) 10.dp else 14.dp
+    val surfaceColor = if (assistantOverlay) {
+        overlaySurfaceColor
+    } else {
+        MiuixTheme.colorScheme.surfaceContainer
+    }
+    val textColor = if (assistantOverlay) {
+        MiuixTheme.colorScheme.onSurface
+    } else {
+        MiuixTheme.colorScheme.onSurfaceContainer
+    }
     FlowRow(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         references.forEach { reference ->
             Row(
                 modifier = Modifier
-                    .height(38.dp)
-                    .widthIn(max = 280.dp)
+                    .height(if (assistantOverlay) 34.dp else 38.dp)
+                    .widthIn(max = if (assistantOverlay) 248.dp else 280.dp)
                     .squircleSurface(
-                        color = MiuixTheme.colorScheme.surface,
-                        cornerRadius = 12.dp,
+                        color = surfaceColor,
+                        cornerRadius = cornerRadius,
                     )
-                    .squircleBorder(
-                        width = 0.5.dp,
-                        color = MiuixTheme.colorScheme.outline.copy(alpha = 0.45f),
-                        cornerRadius = 12.dp,
+                    .then(
+                        if (highlightBorder) {
+                            Modifier.squircleBorder(
+                                width = 1.dp,
+                                color = highlightColor,
+                                cornerRadius = cornerRadius,
+                            )
+                        } else {
+                            Modifier
+                        },
                     )
-                    .padding(horizontal = 11.dp),
+                    .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -536,7 +592,7 @@ internal fun SentFileReferenceFlow(
                     text = reference.displayName +
                         if (reference.kind == AgentFileReferenceKind.Directory) "/" else "",
                     style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurface,
+                    color = textColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

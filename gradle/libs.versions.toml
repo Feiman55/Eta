@@ -6,7 +6,7 @@ ksp = "2.3.15"
 libxposedApi = "102.0.0"
 libxposedService = "102.0.0"
 dexkit = "2.3.1"
-miuix = "0.9.5-rc06"
+miuix = "0.9.5-rc07"
 androidx-compose-window-size = "1.5.0"
 androidx-core = "1.19.1"
 androidx-webkit = "1.18.0"
@@ -25,7 +25,6 @@ kotlinx-coroutines = "1.11.0"
 hiddenApiBypass = "6.2"
 room = "2.8.5"
 junit = "4.13.2"
-shizuku = "13.1.5"
 json = "20260814"
 robolectric = "4.18.1"
 commonsCompress = "1.28.0"
@@ -68,8 +67,6 @@ desugar-jdk-libs-nio = { group = "com.android.tools", name = "desugar_jdk_libs_n
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "kotlinx-coroutines" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
-shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }
-shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }
 json = { group = "org.json", name = "json", version.ref = "json" }
 robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
 
