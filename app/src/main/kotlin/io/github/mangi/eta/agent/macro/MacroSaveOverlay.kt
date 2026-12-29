@@ -1,13 +1,11 @@
 package io.github.mangi.eta.agent.macro
 
 import android.content.Context
-import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
-import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -52,8 +50,8 @@ internal object MacroSaveOverlay {
             AndroidAgentLogger.warn("MACRO_SAVE_OVERLAY_REJECT reason=NO_WINDOW_MANAGER")
             return
         }
-        val base = MacroOverlaySupport.overlayContext(context)
-        val themed = ContextThemeWrapper(base, context.theme)
+        // 不使用宿主的 XML 主题包裹，避免默认浅色控件背景（尤其 EditText）把整张保存窗染白。
+        val themed = MacroOverlaySupport.overlayContext(context)
         val density = context.resources.displayMetrics.density
         val dp = { value: Float -> (value * density).roundToInt() }
 
@@ -76,9 +74,28 @@ internal object MacroSaveOverlay {
                 accent = Color.rgb(66, 133, 244),
             )
         }
-        val cardBg = resolved.cardBg
-        val textPrimary = resolved.textPrimary
-        val textSecondary = resolved.textSecondary
+        // 主题快照异常时做对比度兜底，保证深色主题一定是深色卡片、浅色主题一定是浅色卡片。
+        fun luminance(color: Int): Float =
+            0.2126f * (Color.red(color) / 255f) +
+                0.7152f * (Color.green(color) / 255f) +
+                0.0722f * (Color.blue(color) / 255f)
+
+        val isDark = theme?.isDark ?: systemDark
+        val cardBg = when {
+            isDark && luminance(resolved.cardBg) > 0.45f -> Color.rgb(36, 36, 36)
+            !isDark && luminance(resolved.cardBg) < 0.2f -> Color.rgb(250, 250, 250)
+            else -> resolved.cardBg
+        }
+        val textPrimary = when {
+            isDark && luminance(resolved.textPrimary) < 0.35f -> Color.rgb(240, 240, 240)
+            !isDark && luminance(resolved.textPrimary) > 0.75f -> Color.rgb(28, 28, 28)
+            else -> resolved.textPrimary
+        }
+        val textSecondary = when {
+            isDark && luminance(resolved.textSecondary) < 0.3f -> Color.rgb(165, 165, 165)
+            !isDark && luminance(resolved.textSecondary) > 0.8f -> Color.rgb(102, 102, 102)
+            else -> resolved.textSecondary
+        }
         val accent = resolved.accent
 
         val dim = View(themed).apply {
@@ -112,7 +129,22 @@ internal object MacroSaveOverlay {
                 setText(initial)
                 setTextColor(textPrimary)
                 setHintTextColor(textSecondary)
-                backgroundTintList = ColorStateList.valueOf(accent)
+                // 自绘透明描边输入框，彻底摆脱系统默认白色 EditText 背景。
+                backgroundTintList = null
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(6f).toFloat()
+                    setColor(Color.TRANSPARENT)
+                    setStroke(
+                        dp(1f),
+                        Color.argb(
+                            140,
+                            Color.red(accent),
+                            Color.green(accent),
+                            Color.blue(accent),
+                        ),
+                    )
+                }
                 this.inputType = inputType
                 textSize = 14f
             }
@@ -236,8 +268,9 @@ internal object MacroSaveOverlay {
         appContext = context.applicationContext
         windowManager = wm
         AndroidAgentLogger.info(
-            "MACRO_SAVE_OVERLAY_SHOW steps=${draft.steps.size} dark=${resolved.isDark} focusable=" +
-                "${lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0}",
+            "MACRO_SAVE_OVERLAY_SHOW steps=${draft.steps.size} dark=$isDark " +
+                "card=#%06X".format(cardBg and 0xFFFFFF) +
+                " focusable=${lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0}",
         )
     }
 

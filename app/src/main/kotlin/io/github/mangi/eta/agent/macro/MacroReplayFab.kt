@@ -28,7 +28,7 @@ import kotlin.math.roundToInt
  * 目标固定主屏（与「点开桌面软件再点球」一致）；虚拟屏回放走第二栏的「虚拟屏播放」。
  */
 internal object MacroReplayFab {
-    private const val FAB_DP = 32f
+    private const val FAB_DP = 40f
     private const val LONG_PRESS_MS = 550L
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -89,7 +89,7 @@ internal object MacroReplayFab {
 
         val fab = TextView(ctx).apply {
             text = initialForMacro(boundMacroId)
-            textSize = 10f
+            textSize = 12f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
@@ -113,7 +113,7 @@ internal object MacroReplayFab {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             val (screenW, _) = MacroOverlaySupport.mainDisplaySize(context)
-            x = (screenW - dp(48f)).coerceAtLeast(0)
+            x = (screenW - dp(FAB_DP + 16f)).coerceAtLeast(0)
             y = dp(200f)
         }
         val added = runCatching { wm.addView(container, lp) }.onFailure { error ->

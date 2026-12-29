@@ -2,7 +2,6 @@ package io.github.mangi.eta.agent.macro
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.os.Handler
 import android.os.Looper
@@ -13,7 +12,6 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.TextView
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.core.AndroidAgentLogger
 import kotlin.concurrent.thread
@@ -40,7 +38,6 @@ internal object MacroRecorder {
     private var windowManager: WindowManager? = null
     private var rootView: FrameLayout? = null
     private var layoutParams: WindowManager.LayoutParams? = null
-    private var statusView: TextView? = null
 
     private val recorded = ArrayList<MacroStep>()
     private val forwardQueue = java.util.ArrayDeque<ForwardTask>()
@@ -108,27 +105,6 @@ internal object MacroRecorder {
                 ),
             )
 
-            val density = context.resources.displayMetrics.density
-            val pad = (10f * density).roundToInt()
-            val status = TextView(ctx).apply {
-                text = "Macro · 0"
-                textSize = 13f
-                setTextColor(Color.WHITE)
-                setBackgroundColor(Color.argb(215, 30, 30, 30))
-                setPadding(pad, pad / 2, pad, pad / 2)
-            }
-            statusView = status
-            container.addView(
-                status,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    Gravity.TOP or Gravity.START,
-                ).apply {
-                    setMargins(pad, pad, 0, 0)
-                },
-            )
-
             touchLayer.setOnTouchListener { _, event ->
                 handleTouch(event, width, height)
             }
@@ -153,6 +129,7 @@ internal object MacroRecorder {
             rootView = container
             layoutParams = lp
             active = true
+            MacroStore.setRecordedSteps(0)
             MacroStore.setRecording(true)
             AndroidAgentLogger.info(
                 "MACRO_RECORD_START overlayType=${lp.type} metrics=${width}x${height} " +
@@ -222,7 +199,7 @@ internal object MacroRecorder {
                 val index = recorded.size
                 recorded.add(step)
                 lastUpTimeMs = event.eventTime
-                mainHandler.post { statusView?.text = "Macro · ${recorded.size}" }
+                MacroStore.setRecordedSteps(recorded.size)
                 AndroidAgentLogger.info(
                     "MACRO_RECORD_STEP index=$index type=${step.type} " +
                         "x=${"%.3f".format(step.x)} y=${"%.3f".format(step.y)} " +
@@ -354,10 +331,10 @@ internal object MacroRecorder {
             rootView = null
             layoutParams = null
             windowManager = null
-            statusView = null
             appContext = null
             forwarding = false
             forwardQueue.clear()
+            MacroStore.setRecordedSteps(0)
             MacroStore.setRecording(false)
             MacroStore.publishDraft(MacroDraft(steps, leadWaitMs, tail))
             AndroidAgentLogger.info(

@@ -1671,7 +1671,7 @@
   <string name="macro_section_title">自訂巨集</string>
   <string name="macro_start_record">開始錄製</string>
   <string name="macro_stop_record">停止錄製</string>
-  <string name="macro_record_hint">點圓形懸浮球開始錄製，錄完再點球停止並命名儲存。</string>
+  <string name="macro_record_hint">點懸浮球開始錄製，停止命名儲存</string>
   <string name="macro_record_unavailable">錄製需要開啟無障礙服務</string>
   <string name="macro_trigger_on">懸浮鍵：已開啟</string>
   <string name="macro_trigger_off">懸浮鍵：已關閉</string>

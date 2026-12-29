@@ -1774,7 +1774,7 @@
   <string name="macro_section_title">自定义宏</string>
   <string name="macro_start_record">开始录制</string>
   <string name="macro_stop_record">停止录制</string>
-  <string name="macro_record_hint">点圆形悬浮球开始录制，录完再点球停止并命名保存。</string>
+  <string name="macro_record_hint">点悬浮球开始录制，停止命名保存</string>
   <string name="macro_record_unavailable">录制需要开启无障碍服务</string>
   <string name="macro_trigger_on">悬浮键：已开启</string>
   <string name="macro_trigger_off">悬浮键：已关闭</string>

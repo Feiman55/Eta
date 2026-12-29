@@ -71,6 +71,9 @@ internal object MacroStore {
     private val mutableRecording = MutableStateFlow(false)
     val recording: StateFlow<Boolean> = mutableRecording.asStateFlow()
 
+    private val mutableRecordedSteps = MutableStateFlow(0)
+    val recordedSteps: StateFlow<Int> = mutableRecordedSteps.asStateFlow()
+
     private val mutableRecordFabShown = MutableStateFlow(false)
     val recordFabShown: StateFlow<Boolean> = mutableRecordFabShown.asStateFlow()
 
@@ -97,6 +100,10 @@ internal object MacroStore {
 
     fun setRecording(value: Boolean) {
         mutableRecording.value = value
+    }
+
+    fun setRecordedSteps(value: Int) {
+        mutableRecordedSteps.value = value.coerceAtLeast(0)
     }
 
     fun setRecordFabShown(value: Boolean) {

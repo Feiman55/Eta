@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
 import android.widget.Toast
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -77,6 +79,32 @@ private data class LaunchableApp(
     val appName: String,
     val activityName: String,
 )
+
+/** 宏卡片底部的小号操作按钮：字体与框都收紧，颜色跟随 Eta 当前主题。 */
+@Composable
+private fun MacroActionChip(
+    text: String,
+    enabled: Boolean = true,
+    primary: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val contentAlpha = if (enabled) 1f else 0.45f
+    val color = if (primary) MiuixTheme.colorScheme.primary
+    else MiuixTheme.colorScheme.onSurfaceVariantSummary
+    Text(
+        text = text,
+        fontSize = 11.sp,
+        maxLines = 1,
+        color = color.copy(alpha = contentAlpha),
+        modifier = Modifier
+            .background(
+                color = MiuixTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f * contentAlpha),
+                shape = RoundedCornerShape(6.dp),
+            )
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+    )
+}
 
 /** 记住上次选择/启动的应用包名；应用卸载后自动回落到列表第一个。 */
 private object CustomCommandSetsStore {
@@ -546,7 +574,7 @@ internal fun CustomCommandSetsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = macro.name,
-                                fontSize = 12.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = MiuixTheme.colorScheme.onSurface,
                                 maxLines = 1,
@@ -576,10 +604,10 @@ internal fun CustomCommandSetsScreen(
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(
+                        MacroActionChip(
                             text = stringResource(R.string.macro_play_main),
                             enabled = playingId == null,
-                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                            primary = true,
                             onClick = {
                                 val started = MacroPlayer.play(context, macro, MacroTargetKind.MAIN) { ok ->
                                     if (!ok) {
@@ -599,11 +627,11 @@ internal fun CustomCommandSetsScreen(
                                 }
                             },
                         )
-                        Spacer(Modifier.width(6.dp))
-                        TextButton(
+                        Spacer(Modifier.width(4.dp))
+                        MacroActionChip(
                             text = stringResource(R.string.macro_play_virtual),
                             enabled = playingId == null,
-                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                            primary = true,
                             onClick = {
                                 val started = MacroPlayer.play(context, macro, MacroTargetKind.VIRTUAL) { ok ->
                                     if (!ok) {
@@ -624,12 +652,12 @@ internal fun CustomCommandSetsScreen(
                             },
                         )
                         Spacer(Modifier.width(4.dp))
-                        TextButton(
+                        MacroActionChip(
                             text = stringResource(R.string.macro_edit),
                             onClick = { editingMacro = macro },
                         )
-                        Spacer(Modifier.width(6.dp))
-                        TextButton(
+                        Spacer(Modifier.width(4.dp))
+                        MacroActionChip(
                             text = stringResource(R.string.macro_delete),
                             onClick = {
                                 MacroStore.delete(context, macro.id)

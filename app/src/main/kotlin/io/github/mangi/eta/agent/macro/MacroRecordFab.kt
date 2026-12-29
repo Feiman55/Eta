@@ -16,6 +16,12 @@ import android.widget.TextView
 import android.widget.Toast
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AndroidAgentLogger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -24,9 +30,11 @@ import kotlin.math.roundToInt
  * 平时不挂全屏采集窗，用户可先退回并打开目标应用；录制中由本球置于采集窗之上作为唯一停止入口。
  */
 internal object MacroRecordFab {
-    private const val FAB_DP = 32f
+    private const val FAB_DP = 40f
     private const val LONG_PRESS_MS = 550L
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var observerJob: Job? = null
     private var appContext: Context? = null
     private var windowManager: WindowManager? = null
     private var rootView: FrameLayout? = null
@@ -68,7 +76,7 @@ internal object MacroRecordFab {
 
         val fab = TextView(ctx).apply {
             text = "录"
-            textSize = 10f
+            textSize = 12f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
@@ -92,7 +100,7 @@ internal object MacroRecordFab {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             val (screenW, _) = MacroOverlaySupport.mainDisplaySize(context)
-            x = (screenW - dp(48f)).coerceAtLeast(0)
+            x = (screenW - dp(FAB_DP + 16f)).coerceAtLeast(0)
             y = dp(140f)
         }
         val added = runCatching { wm.addView(container, lp) }.onFailure { error ->
@@ -101,24 +109,38 @@ internal object MacroRecordFab {
         if (!added) return false
         rootView = container
         layoutParams = lp
+        observerJob?.cancel()
+        observerJob = scope.launch {
+            combine(MacroStore.recording, MacroStore.recordedSteps) { isRecording, steps ->
+                isRecording to steps
+            }.collect { (isRecording, steps) ->
+                render(isRecording, steps)
+            }
+        }
+        render(recording, MacroStore.recordedSteps.value)
         MacroStore.setRecordFabShown(true)
         AndroidAgentLogger.info("MACRO_RECORD_FAB_SHOW overlayType=${lp.type} x=${lp.x} y=${lp.y}")
         return true
     }
 
-    /** 录制窗挂起后把圆球重新置于最上层，避免被全屏透明采集层盖住。 */
-    fun setRecording(context: Context, value: Boolean) {
-        recording = value
+    /** 录制中圆球直接显示已录步数，保留红底，不再显示方块或左上角步数条。 */
+    private fun render(isRecording: Boolean, steps: Int) {
         fabView?.apply {
-            text = if (value) "■" else "录"
+            text = if (isRecording) steps.toString() else "录"
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(
-                    if (value) Color.argb(235, 190, 60, 60)
+                    if (isRecording) Color.argb(235, 190, 60, 60)
                     else Color.argb(220, 60, 130, 200),
                 )
             }
         }
+    }
+
+    /** 录制窗挂起后把圆球重新置于最上层，避免被全屏透明采集层盖住。 */
+    fun setRecording(context: Context, value: Boolean) {
+        recording = value
+        render(value, MacroStore.recordedSteps.value)
         val view = rootView
         val lp = layoutParams
         val wm = windowManager
@@ -213,6 +235,8 @@ internal object MacroRecordFab {
 
     fun hide() {
         mainHandler.removeCallbacks(longPressRunnable)
+        observerJob?.cancel()
+        observerJob = null
         val view = rootView ?: return
         val wm = windowManager
         if (wm != null) runCatching { wm.removeView(view) }
