@@ -4,7 +4,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
 import android.widget.Toast
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -49,7 +47,6 @@ import io.github.mangi.eta.agent.macro.MacroSaveTheme
 import io.github.mangi.eta.agent.macro.MacroReplayFab
 import io.github.mangi.eta.agent.macro.MacroRecorder
 import io.github.mangi.eta.agent.macro.MacroStore
-import io.github.mangi.eta.agent.macro.MacroTargetKind
 import io.github.mangi.eta.agent.device.ShizukuAccess
 import io.github.mangi.eta.agent.runtime.AgentRuntimeService
 import io.github.mangi.eta.agent.virtualdisplay.ManualVirtualDisplayGrant
@@ -59,17 +56,29 @@ import io.github.mangi.eta.ui.app.LocalResolvedDarkMode
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.FooterHint
 import io.github.mangi.eta.ui.components.ScaffoldPage
+import io.github.mangi.eta.ui.components.TopLayer
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.ui.components.rememberSymbolVector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.GlassTransformPopup
+import top.yukonga.miuix.kmp.glass.glassPopupAnchor
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.Collator
 import java.util.Locale
@@ -79,32 +88,6 @@ private data class LaunchableApp(
     val appName: String,
     val activityName: String,
 )
-
-/** 宏卡片底部的小号操作按钮：字体与框都收紧，颜色跟随 Eta 当前主题。 */
-@Composable
-private fun MacroActionChip(
-    text: String,
-    enabled: Boolean = true,
-    primary: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val contentAlpha = if (enabled) 1f else 0.45f
-    val color = if (primary) MiuixTheme.colorScheme.primary
-    else MiuixTheme.colorScheme.onSurfaceVariantSummary
-    Text(
-        text = text,
-        fontSize = 11.sp,
-        maxLines = 1,
-        color = color.copy(alpha = contentAlpha),
-        modifier = Modifier
-            .background(
-                color = MiuixTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f * contentAlpha),
-                shape = RoundedCornerShape(6.dp),
-            )
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-    )
-}
 
 /** 记住上次选择/启动的应用包名；应用卸载后自动回落到列表第一个。 */
 private object CustomCommandSetsStore {
@@ -560,111 +543,94 @@ internal fun CustomCommandSetsScreen(
             }
         }
         items(macros, key = { it.id }) { macro ->
+            val popupAnchor = rememberGlassPopupAnchor()
+            var showMenu by remember(macro.id) { mutableStateOf(false) }
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 10.dp, vertical = 2.dp),
             ) {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = macro.name,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MiuixTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = stringResource(R.string.macro_steps_info, macro.steps.size) +
-                                    " · x${macro.repeat} · ${macro.intervalMs}ms",
-                                fontSize = 10.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                maxLines = 1,
-                            )
-                            Text(
-                                text = stringResource(R.string.macro_replay_fab_switch),
-                                fontSize = 10.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                maxLines = 1,
-                            )
-                        }
-                        Switch(
-                            checked = replayFabMacroId == macro.id,
-                            onCheckedChange = { checked ->
-                                val target = if (checked) macro.id else null
-                                MacroStore.setReplayFabMacro(context, target)
-                                MacroReplayFab.sync(context, target)
-                            },
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .glassPopupAnchor(anchor = popupAnchor, cornerRadius = 8.dp)
+                            .clickable(role = Role.Button) { showMenu = true },
+                    ) {
+                        Text(
+                            text = macro.name,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.glassPopupAnchorContent(popupAnchor),
+                        )
+                        Text(
+                            text = stringResource(R.string.macro_steps_info, macro.steps.size) +
+                                " · x${macro.repeat} · ${macro.intervalMs}ms",
+                            fontSize = 10.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1,
                         )
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        MacroActionChip(
-                            text = stringResource(R.string.macro_play_main),
-                            enabled = playingId == null,
-                            primary = true,
-                            onClick = {
-                                val started = MacroPlayer.play(context, macro, MacroTargetKind.MAIN) { ok ->
-                                    if (!ok) {
-                                        Toast.makeText(
-                                            context,
-                                            R.string.macro_play_failed,
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    }
-                                }
-                                if (!started) {
-                                    Toast.makeText(
-                                        context,
-                                        R.string.macro_play_failed,
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
-                            },
+                    Switch(
+                        checked = replayFabMacroId == macro.id,
+                        onCheckedChange = { checked ->
+                            val target = if (checked) macro.id else null
+                            MacroStore.setReplayFabMacro(context, target)
+                            MacroReplayFab.sync(context, target)
+                        },
+                    )
+                }
+            }
+            TopLayer {
+                GlassTransformPopup(
+                    show = showMenu,
+                    onDismissRequest = { showMenu = false },
+                    anchor = popupAnchor,
+                    backdrop = currentGlassOverlayBackdrop(),
+                    anchorContent = {
+                        Text(
+                            text = macro.name,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        Spacer(Modifier.width(4.dp))
-                        MacroActionChip(
-                            text = stringResource(R.string.macro_play_virtual),
-                            enabled = playingId == null,
-                            primary = true,
-                            onClick = {
-                                val started = MacroPlayer.play(context, macro, MacroTargetKind.VIRTUAL) { ok ->
-                                    if (!ok) {
-                                        Toast.makeText(
-                                            context,
-                                            R.string.macro_play_failed,
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    }
-                                }
-                                if (!started) {
-                                    Toast.makeText(
-                                        context,
-                                        R.string.macro_play_failed,
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
-                            },
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        MacroActionChip(
-                            text = stringResource(R.string.macro_edit),
-                            onClick = { editingMacro = macro },
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        MacroActionChip(
-                            text = stringResource(R.string.macro_delete),
-                            onClick = {
-                                MacroStore.delete(context, macro.id)
-                                MacroReplayFab.sync(context, MacroStore.replayFabMacroId.value)
-                            },
-                        )
-                    }
+                    },
+                ) {
+                    GlassPopupItem(
+                        text = stringResource(R.string.macro_edit),
+                        icon = rememberSymbolVector(MiuixIcons.Symbol.Edit),
+                        onClick = {
+                            showMenu = false
+                            editingMacro = macro
+                        },
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(
+                            horizontal = GlassPopupDefaults.DividerPaddingHorizontal,
+                            vertical = GlassPopupDefaults.DividerPaddingVertical,
+                        ),
+                        thickness = GlassPopupDefaults.DividerThickness,
+                    )
+                    GlassPopupItem(
+                        text = stringResource(R.string.macro_delete),
+                        icon = rememberSymbolVector(MiuixIcons.Symbol.Delete),
+                        contentColor = MiuixTheme.colorScheme.error,
+                        onClick = {
+                            showMenu = false
+                            MacroStore.delete(context, macro.id)
+                            MacroReplayFab.sync(context, MacroStore.replayFabMacroId.value)
+                        },
+                    )
                 }
             }
         }

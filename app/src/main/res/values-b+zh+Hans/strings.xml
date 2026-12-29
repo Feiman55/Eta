@@ -1787,12 +1787,13 @@
   <string name="macro_save_title">保存宏</string>
   <string name="macro_name_label">宏名称</string>
   <string name="macro_repeat_label">执行次数（1-50）</string>
-  <string name="macro_interval_label">步骤间隔毫秒（0-2000，0 按录制节奏）</string>
+  <string name="macro_interval_label">每步间隔毫秒（0-2000）</string>
   <string name="macro_steps_info">已录 %1$d 步</string>
   <string name="macro_save">保存</string>
   <string name="macro_saved">宏已保存</string>
   <string name="macro_stop_playback">停止回放</string>
   <string name="macro_play_failed">回放失败，请检查无障碍或虚拟屏状态</string>
+  <string name="macro_play_virtual_hint">请先启动应用到虚拟屏</string>
   <string name="macro_default_name">指令</string>
   <string name="macro_cancel_record_fab">收起录制球</string>
   <string name="macro_replay_fab_switch">回放悬浮球</string>
