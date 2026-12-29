@@ -209,7 +209,7 @@ class WakeWordActivity : Activity() {
         }
         root.addView(diagnosticsText)
 
-        // [Eta-Fork] 诊断日志入口：显示最近崩溃摘要与路径，点击复制崩溃 + 常驻运行日志
+        // [Eta-Fork] 调试日志入口：点按复制按需添加的 [TEST] 节点日志
         root.addView(TextView(this).apply {
             text = "诊断日志（点按复制）"
             textSize = 14f
@@ -442,19 +442,14 @@ class WakeWordActivity : Activity() {
 
         refreshKeywordsList()
         diagnosticsText.text = WakeWordDiagnostics.read(this).ifBlank { "（暂无唤醒记录）" }
-        val report = CrashLogStore.lastReport(this)
-        crashLogText.text = if (report == null) {
-            "（无崩溃记录，仍可复制运行日志）"
-        } else {
-            "${report.headline}\n${report.displayPath}\n（点按复制完整诊断日志）"
-        }
+        crashLogText.text = "（点按复制调试日志）"
     }
 
     private fun copyCrashLog() {
         val text = CrashLogStore.diagnosticBundleText(this)
         getSystemService(ClipboardManager::class.java)
-            ?.setPrimaryClip(ClipData.newPlainText("Eta Crash Diagnostic", text))
-        Toast.makeText(this, "已复制诊断日志", Toast.LENGTH_SHORT).show()
+            ?.setPrimaryClip(ClipData.newPlainText("Eta Debug Log", text))
+        Toast.makeText(this, "已复制调试日志", Toast.LENGTH_SHORT).show()
     }
 
     private fun refreshKeywordsList() {

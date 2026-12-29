@@ -1,65 +1,36 @@
 package io.github.mangi.eta.core
 
-import android.util.Log
 import io.github.libxposed.api.XposedModule
 
+/** 注入侧常驻日志同样全量静默，仅保留作用域接口。 */
 internal class ModuleLogger private constructor(
-    private val module: XposedModule,
     private val scope: String?,
-    private val logThrottle: LogThrottle
 ) : AgentLogger {
 
-    constructor(module: XposedModule) : this(module, null, LogThrottle())
+    @Suppress("UNUSED_PARAMETER")
+    constructor(module: XposedModule) : this(null)
 
     fun scoped(childScope: String): ModuleLogger {
         require(childScope.isNotBlank()) { "日志作用域不能为空" }
         val combinedScope = scope?.let { "$it/$childScope" } ?: childScope
-        return ModuleLogger(module, combinedScope, logThrottle)
+        return ModuleLogger(combinedScope)
     }
 
-    override fun debug(message: () -> String) {
-        module.log(Log.DEBUG, ModuleConfig.TAG, format(message()))
-    }
-
-    override fun info(message: String) {
-        module.log(Log.INFO, ModuleConfig.TAG, format(message))
-    }
-
-    override fun warn(message: String) {
-        module.log(Log.WARN, ModuleConfig.TAG, format(message))
-    }
+    override fun debug(message: () -> String) = Unit
+    override fun info(message: String) = Unit
+    override fun warn(message: String) = Unit
+    override fun error(message: String, throwable: Throwable?) = Unit
 
     fun warnThrottled(
         key: String,
         windowMs: Long = ModuleConfig.HOT_PATH_LOG_WINDOW_MS,
-        message: () -> String
-    ) {
-        if (logThrottle.shouldLog(scopedThrottleKey("warn", key), windowMs)) {
-            warn(message())
-        }
-    }
-
-    override fun error(message: String, throwable: Throwable?) {
-        if (throwable == null) {
-            module.log(Log.ERROR, ModuleConfig.TAG, format(message))
-        } else {
-            module.log(Log.ERROR, ModuleConfig.TAG, format(message), throwable)
-        }
-    }
+        message: () -> String,
+    ) = Unit
 
     fun errorThrottled(
         key: String,
         throwable: Throwable? = null,
         windowMs: Long = ModuleConfig.HOT_PATH_LOG_WINDOW_MS,
-        message: () -> String
-    ) {
-        if (!logThrottle.shouldLog(scopedThrottleKey("error", key), windowMs)) return
-        error(message(), throwable)
-    }
-
-    private fun scopedThrottleKey(level: String, key: String): String =
-        scope?.let { "$level:$it:$key" } ?: "$level:$key"
-
-    private fun format(message: String): String =
-        scope?.let { "[$it] $message" } ?: message
+        message: () -> String,
+    ) = Unit
 }

@@ -172,12 +172,6 @@ internal object VirtualDisplayCommandMain {
             )
             exitProcess(1)
         }
-        if (!privileged && !CanvasRoutingPolicy.hasRequiredDisplayFlags(displayFlags)) {
-            // shell 建屏拿不到全部受信任标志时仍放行：agent 走定向 input -d 注入，
-            // 不依赖 OWN_FOCUS；代价是手动接管跟手性可能略降、IME 不隔离。
-            android.util.Log.w("EtaShell", "shell virtual display missing flags: " +
-                CanvasRoutingPolicy.missingDisplayFlagsDescription(displayFlags))
-        }
         if (privileged) {
             val imePolicyResult = applyDisplayImePolicyHide(displayId)
             if (!imePolicyResult.ok) {
@@ -194,25 +188,8 @@ internal object VirtualDisplayCommandMain {
             }
         } else {
             // shell(uid 2000) 持有 INTERNAL_SYSTEM_WINDOW + ADD_TRUSTED_DISPLAY，
-            // 受信任虚拟屏上的 setDisplayImePolicy(HIDE) 应当成功；失败则明确日志，
-            // 便于定位 IME 隔离是否真的生效（不把失败静默吞掉）。
-            val imePolicyResult = runCatching { applyDisplayImePolicyHide(displayId) }
-                .getOrElse { t ->
-                    CanvasRoutingPolicy.ImePolicyCheckResult(
-                        ok = false,
-                        reason = "SHELL_EXCEPTION",
-                        errorType = t.javaClass.simpleName,
-                    )
-                }
-            if (!imePolicyResult.ok) {
-                android.util.Log.w(
-                    "EtaShell",
-                    "shell IME isolation NOT applied: reason=${imePolicyResult.reason} " +
-                        "actualPolicy=${imePolicyResult.actualPolicy} errorType=${imePolicyResult.errorType}",
-                )
-            } else {
-                android.util.Log.i("EtaShell", "shell IME isolation applied (HIDE) on display $displayId")
-            }
+            // 受信任虚拟屏上仅执行 IME 隔离，不再输出常驻日志。
+            runCatching { applyDisplayImePolicyHide(displayId) }
         }
 
         println("$READY_PREFIX$displayId")
@@ -461,8 +438,8 @@ internal object VirtualDisplayCommandMain {
         ctor.isAccessible = true
         val dm = ctor.newInstance(context)
         dm.createVirtualDisplay(CanvasRoutingPolicy.VIRTUAL_DISPLAY_NAME, width, height, densityDpi, surface, flags)
-    }.onFailure { t ->
-        android.util.Log.w("EtaShell", "shell createVirtualDisplay failed: ${t.javaClass.simpleName}")
+    }.onFailure {
+        // 常驻日志已静默，失败由调用方返回值处理。
     }.getOrNull()
 
     private fun moveTaskToMainDisplay(request: JSONObject): JSONObject {

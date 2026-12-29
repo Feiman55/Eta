@@ -35,26 +35,14 @@ internal object CrashLogStore {
     private const val FLUSH_TRIM_HEADROOM_BYTES = 8 * 1024
     /** 一键复制时优先保证最新的面包屑排在最前且体积可控，避免粘贴被截断。 */
     private const val BUNDLE_BREADCRUMBS = 120
-    private const val BUNDLE_REPORT_CHARS = 4_000
     private const val MAX_EXIT_TRACE_BYTES = 16 * 1024
     private const val GUARD_PREFS = "eta_crash_log_guard"
     private const val KEY_LAST_EXIT_REASON_TS = "last_exit_reason_ts"
     private const val DEDUP_WINDOW_MS = 5_000L
 
-    /** 仅保留本次虚拟屏触摸问题验证所需的诊断日志，其余常规日志不进入诊断包。 */
-    private val TEST_BREADCRUMB_PREFIXES = listOf(
-        "VD_STAGE_FLAGS",
-        "VD_STAGE_TOUCH",
-        "VD_STAGE_YIELD",
-        "VD_RELEASE_TRACE",
-        "MANUAL_VD_STAGE",
-        "CUSTOM_CMD_SET",
-        "Virtual display ready:",
-    )
-
+    /** 仅保留按需添加的调试节点日志，常规运行日志一律不写入诊断包。 */
     private fun isKeptBreadcrumb(level: String, message: String): Boolean =
-        level == "WARN" || level == "ERROR" ||
-            TEST_BREADCRUMB_PREFIXES.any { message.startsWith(it) }
+        level == "TEST" && message.startsWith("[TEST]")
 
     @Volatile
     private var installed = false
@@ -213,25 +201,11 @@ internal object CrashLogStore {
         return Report(file.name, headline, displayPath, text)
     }
 
-    /** 一键复制给排查用的诊断文本：环境与最新面包屑放在最前，再附最近崩溃摘要。 */
+    /** 一键复制的调试文本：只输出按需添加的 [TEST] 节点日志，平时为空。 */
+    @Suppress("UNUSED_PARAMETER")
     fun diagnosticBundleText(context: Context): String {
-        val appContext = context.applicationContext
         flushNow()
-        val report = lastReport(appContext)
-        return buildString {
-            append("=== Eta Diagnostic Bundle ===\n")
-            append(environmentHeader(appContext, runCatching { Application.getProcessName() }
-                .getOrDefault(appContext.packageName)))
-            appendBreadcrumbs(this, BUNDLE_BREADCRUMBS)
-            append("\n=== Latest Report ===\n")
-            if (report == null) {
-                append("(none)\n")
-            } else {
-                append("LogPath: ").append(report.displayPath).append('\n')
-                append(report.text.take(BUNDLE_REPORT_CHARS))
-                if (report.text.length > BUNDLE_REPORT_CHARS) append("\n...(truncated)\n")
-            }
-        }
+        return buildString { appendBreadcrumbs(this, BUNDLE_BREADCRUMBS) }
     }
 
     internal fun sanitize(input: String): String {

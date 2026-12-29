@@ -1,12 +1,9 @@
 package io.github.mangi.eta.core
 
-import android.util.Log
-
 internal interface AgentLogger {
     /**
-     * 记录仅用于开发期诊断的信息。
-     *
-     * supplier 只能构造诊断文本，不能承担程序正确性依赖的副作用；Release 构建会删除整次调用。
+     * 常驻运行日志已全量静默，仅保留接口签名避免改动所有调用点。
+     * 后期排查新功能时请使用 AndroidAgentLogger.test(...) 临时加节点日志。
      */
     fun debug(message: () -> String)
 
@@ -18,47 +15,34 @@ internal interface AgentLogger {
 internal object AndroidAgentLogger : AgentLogger {
     private val logThrottle = LogThrottle()
 
-    override fun debug(message: () -> String) {
-        Log.d(ModuleConfig.TAG, message())
-    }
-
-    override fun info(message: String) {
-        Log.i(ModuleConfig.TAG, message)
-        CrashLogStore.recordBreadcrumb("INFO", message)
-    }
-
-    override fun warn(message: String) {
-        Log.w(ModuleConfig.TAG, message)
-        CrashLogStore.recordBreadcrumb("WARN", message)
-    }
+    override fun debug(message: () -> String) = Unit
+    override fun info(message: String) = Unit
+    override fun warn(message: String) = Unit
+    override fun error(message: String, throwable: Throwable?) = Unit
 
     fun warnThrottled(
         key: String,
         windowMs: Long = ModuleConfig.HOT_PATH_LOG_WINDOW_MS,
-        message: () -> String
-    ) {
-        if (logThrottle.shouldLog("warn:$key", windowMs)) {
-            warn(message())
-        }
-    }
-
-    override fun error(message: String, throwable: Throwable?) {
-        if (throwable == null) {
-            Log.e(ModuleConfig.TAG, message)
-        } else {
-            Log.e(ModuleConfig.TAG, message, throwable)
-        }
-        CrashLogStore.recordBreadcrumb("ERROR", throwable?.let { "$message | ${it.javaClass.simpleName}: ${it.message}" } ?: message)
-    }
+        message: () -> String,
+    ) = Unit
 
     fun errorThrottled(
         key: String,
         throwable: Throwable? = null,
         windowMs: Long = ModuleConfig.HOT_PATH_LOG_WINDOW_MS,
-        message: () -> String
+        message: () -> String,
+    ) = Unit
+
+    /** 按需调试通道：仅此类日志进入诊断包，排查完删除对应调用点即可恢复静默。 */
+    fun test(message: String) {
+        CrashLogStore.recordBreadcrumb("TEST", "[TEST] $message")
+    }
+
+    fun testThrottled(
+        key: String,
+        windowMs: Long = ModuleConfig.HOT_PATH_LOG_WINDOW_MS,
+        message: () -> String,
     ) {
-        if (logThrottle.shouldLog("error:$key", windowMs)) {
-            error(message(), throwable)
-        }
+        if (logThrottle.shouldLog("test:$key", windowMs)) test(message())
     }
 }

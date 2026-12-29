@@ -169,7 +169,7 @@ class EtaVoiceAssistBridgeActivity : Activity() {
                 }
             }.toBundle()
             runCatching { pendingIntent.send(context, 0, null, null, null, null, senderOptions) }
-                .onFailure { android.util.Log.w("EtaBridge", "reattach failed: ${it.javaClass.simpleName}") }
+                .onFailure { /* 常驻日志已静默 */ }
         }
 
         private const val REATTACH_REQUEST_CODE = 0x52454154
