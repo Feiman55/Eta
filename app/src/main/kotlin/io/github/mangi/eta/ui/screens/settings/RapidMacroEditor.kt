@@ -1,11 +1,13 @@
 package io.github.mangi.eta.ui.screens.settings
 
+import android.content.Context
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
@@ -28,10 +31,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
@@ -39,9 +48,7 @@ import io.github.mangi.eta.agent.macro.Macro
 import io.github.mangi.eta.agent.macro.MacroDefaults
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -50,37 +57,108 @@ private class RapidStepFields(
     val jitter: TextFieldState,
 )
 
-/** 标签在左、数值在右的单行紧凑输入条，避免双层输入框占高。 */
+/** 标签左对齐、输入值在编辑区居中的单行紧凑输入条。 */
 @Composable
 private fun CompactField(
     label: String,
     state: TextFieldState,
+    background: Color,
+    borderColor: Color,
     modifier: Modifier = Modifier,
+    borderWidth: Dp = 1.dp,
+    cornerRadius: Dp = 10.dp,
 ) {
-    Card(modifier = modifier) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = label,
-                fontSize = 11.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                maxLines = 1,
+    val shape = RoundedCornerShape(cornerRadius)
+    Row(
+        modifier = modifier
+            .background(background, shape)
+            .border(borderWidth, borderColor, shape)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Start,
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            maxLines = 1,
+        )
+        Spacer(Modifier.width(4.dp))
+        BasicTextField(
+            state = state,
+            lineLimits = TextFieldLineLimits.SingleLine,
+            textStyle = TextStyle(
+                fontSize = 13.sp,
+                color = MiuixTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+            ),
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/** 小字纯文本操作按钮，不带胶囊背景，避免挤占步骤标题行。 */
+@Composable
+private fun TinyTextAction(
+    text: String,
+    enabled: Boolean = true,
+    fontSize: TextUnit = 11.sp,
+    onClick: () -> Unit,
+) {
+    Text(
+        text = text,
+        fontSize = fontSize,
+        maxLines = 1,
+        color = if (enabled) {
+            MiuixTheme.colorScheme.onSurfaceVariantSummary
+        } else {
+            MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.4f)
+        },
+        modifier = Modifier
+            .clickable(
+                enabled = enabled,
+                interactionSource = null,
+                indication = null,
+                onClick = onClick,
             )
-            Spacer(Modifier.width(4.dp))
-            BasicTextField(
-                state = state,
-                lineLimits = TextFieldLineLimits.SingleLine,
-                textStyle = TextStyle(
-                    fontSize = 13.sp,
-                    color = MiuixTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.End,
-                ),
-                modifier = Modifier.weight(1f),
+            .padding(horizontal = 2.dp, vertical = 2.dp),
+    )
+}
+
+/** 22dp 小正圆换序按钮：不可聚焦，点击不弹软键盘。 */
+@Composable
+private fun StepArrowButton(
+    symbol: String,
+    enabled: Boolean,
+    background: Color,
+    borderColor: Color,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(22.dp)
+            .clip(CircleShape)
+            .background(background)
+            .then(
+                if (enabled) Modifier.clickable(
+                    interactionSource = null,
+                    indication = null,
+                    onClick = onClick,
+                ) else Modifier,
             )
-        }
+            .focusProperties { canFocus = false }
+            .border(0.75.dp, borderColor, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = symbol,
+            fontSize = 12.sp,
+            color = if (enabled) {
+                MiuixTheme.colorScheme.onSurfaceVariantSummary
+            } else {
+                MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.4f)
+            },
+        )
     }
 }
 
@@ -105,6 +183,17 @@ internal fun RapidMacroEditDialog(
             },
         )
     }
+    val focusManager = LocalFocusManager.current
+    val view = LocalView.current
+
+    fun dismissKeyboard() {
+        focusManager.clearFocus()
+        val token = view.windowToken ?: return
+        runCatching {
+            val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(token, 0)
+        }
+    }
 
     fun buildCurrent(): Macro {
         val builtSteps = steps.mapIndexed { index, step ->
@@ -121,6 +210,11 @@ internal fun RapidMacroEditDialog(
         )
     }
 
+    val outerBg = MiuixTheme.colorScheme.surfaceContainerHigh
+    val innerBg = MiuixTheme.colorScheme.surfaceContainer
+    val outerBorder = MiuixTheme.colorScheme.outline.copy(alpha = 0.55f)
+    val innerBorder = MiuixTheme.colorScheme.outline.copy(alpha = 0.40f)
+
     GlassDialog(
         show = true,
         title = stringResource(R.string.rapid_edit_title),
@@ -135,12 +229,16 @@ internal fun RapidMacroEditDialog(
                 CompactField(
                     label = stringResource(R.string.rapid_name_label),
                     state = nameState,
+                    background = outerBg,
+                    borderColor = outerBorder,
                     modifier = Modifier.weight(1.5f),
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(8.dp))
                 CompactField(
                     label = stringResource(R.string.rapid_loop_short_label),
                     state = loopState,
+                    background = outerBg,
+                    borderColor = outerBorder,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -155,118 +253,113 @@ internal fun RapidMacroEditDialog(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),
             ) {
                 itemsIndexed(steps, key = { index, _ -> index }) { index, step ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp)
+                            .background(outerBg, RoundedCornerShape(12.dp))
+                            .border(1.dp, outerBorder, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.rapid_step_index, index + 1) +
+                                    " (${"%.2f".format(step.x)}, ${"%.2f".format(step.y)})",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            TinyTextAction(
+                                text = stringResource(R.string.rapid_step_retake),
                             ) {
-                                Text(
-                                    text = stringResource(R.string.rapid_step_index, index + 1) +
-                                        " (${"%.2f".format(step.x)}, ${"%.2f".format(step.y)})",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MiuixTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(
-                                    text = stringResource(R.string.rapid_step_retake),
-                                    minWidth = 0.dp,
-                                    insideMargin = PaddingValues(horizontal = 5.dp, vertical = 0.dp),
-                                    onClick = { onCaptureStep(buildCurrent(), index) },
-                                )
-                                TextButton(
-                                    text = stringResource(R.string.macro_delete),
-                                    minWidth = 0.dp,
-                                    enabled = steps.size > 1,
-                                    insideMargin = PaddingValues(horizontal = 5.dp, vertical = 0.dp),
-                                    onClick = {
-                                        steps = steps.toMutableList().also { it.removeAt(index) }
-                                        fields = fields.toMutableList().also { it.removeAt(index) }
-                                    },
-                                )
+                                dismissKeyboard()
+                                onCaptureStep(buildCurrent(), index)
                             }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
+                            Spacer(Modifier.width(8.dp))
+                            TinyTextAction(
+                                text = stringResource(R.string.macro_delete),
+                                enabled = steps.size > 1,
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(22.dp)
-                                        .clip(CircleShape)
-                                        .background(MiuixTheme.colorScheme.surfaceVariant)
-                                        .then(
-                                            if (index > 0) Modifier.clickable {
-                                                steps = steps.toMutableList().also {
-                                                    val item = it.removeAt(index)
-                                                    it.add(index - 1, item)
-                                                }
-                                                fields = fields.toMutableList().also {
-                                                    val item = it.removeAt(index)
-                                                    it.add(index - 1, item)
-                                                }
-                                            } else Modifier,
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "↑",
-                                        fontSize = 12.sp,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    )
-                                }
-                                Spacer(Modifier.width(4.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .size(22.dp)
-                                        .clip(CircleShape)
-                                        .background(MiuixTheme.colorScheme.surfaceVariant)
-                                        .then(
-                                            if (index < steps.lastIndex) Modifier.clickable {
-                                                steps = steps.toMutableList().also {
-                                                    val item = it.removeAt(index)
-                                                    it.add(index + 1, item)
-                                                }
-                                                fields = fields.toMutableList().also {
-                                                    val item = it.removeAt(index)
-                                                    it.add(index + 1, item)
-                                                }
-                                            } else Modifier,
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "↓",
-                                        fontSize = 12.sp,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    )
-                                }
-                                Spacer(Modifier.width(5.dp))
-                                CompactField(
-                                    label = stringResource(R.string.rapid_interval_short_label),
-                                    state = fields[index].wait,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                CompactField(
-                                    label = stringResource(R.string.rapid_jitter_short_label),
-                                    state = fields[index].jitter,
-                                    modifier = Modifier.weight(1f),
-                                )
+                                dismissKeyboard()
+                                steps = steps.toMutableList().also { it.removeAt(index) }
+                                fields = fields.toMutableList().also { it.removeAt(index) }
                             }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            StepArrowButton(
+                                symbol = "↑",
+                                enabled = index > 0,
+                                background = innerBg,
+                                borderColor = innerBorder,
+                            ) {
+                                dismissKeyboard()
+                                steps = steps.toMutableList().also {
+                                    val item = it.removeAt(index)
+                                    it.add(index - 1, item)
+                                }
+                                fields = fields.toMutableList().also {
+                                    val item = it.removeAt(index)
+                                    it.add(index - 1, item)
+                                }
+                            }
+                            Spacer(Modifier.width(5.dp))
+                            StepArrowButton(
+                                symbol = "↓",
+                                enabled = index < steps.lastIndex,
+                                background = innerBg,
+                                borderColor = innerBorder,
+                            ) {
+                                dismissKeyboard()
+                                steps = steps.toMutableList().also {
+                                    val item = it.removeAt(index)
+                                    it.add(index + 1, item)
+                                }
+                                fields = fields.toMutableList().also {
+                                    val item = it.removeAt(index)
+                                    it.add(index + 1, item)
+                                }
+                            }
+                            Spacer(Modifier.width(5.dp))
+                            CompactField(
+                                label = stringResource(R.string.rapid_interval_short_label),
+                                state = fields[index].wait,
+                                background = innerBg,
+                                borderColor = innerBorder,
+                                borderWidth = 0.75.dp,
+                                cornerRadius = 8.dp,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            CompactField(
+                                label = stringResource(R.string.rapid_jitter_short_label),
+                                state = fields[index].jitter,
+                                background = innerBg,
+                                borderColor = innerBorder,
+                                borderWidth = 0.75.dp,
+                                cornerRadius = 8.dp,
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
                 }
             }
             Spacer(Modifier.height(8.dp))
-            TextButton(
+            TinyTextAction(
                 text = stringResource(R.string.rapid_add_step),
-                minWidth = 0.dp,
-                insideMargin = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                onClick = { onCaptureStep(buildCurrent(), null) },
-            )
+                fontSize = 12.sp,
+            ) {
+                dismissKeyboard()
+                onCaptureStep(buildCurrent(), null)
+            }
             Spacer(Modifier.height(10.dp))
             DialogActions(
                 confirmText = stringResource(R.string.macro_save),
