@@ -301,8 +301,11 @@ internal object MacroReplayFab {
             "MACRO_REPLAY_FAB_GESTURE action=PLAY gesture=$gesture id=$id " +
                 "target=$target steps=${macro.steps.size}",
         )
-        MacroPlayer.play(context, macro, target) { ok ->
-            if (!ok) Toast.makeText(context, R.string.macro_play_failed, Toast.LENGTH_SHORT).show()
+        MacroPlayer.play(context, macro, target) { result ->
+            // 用户主动点球/按钮停止属于正常取消，不弹「回放失败」；只有真实执行失败才提示。
+            if (result == MacroPlayResult.FAILED) {
+                Toast.makeText(context, R.string.macro_play_failed, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 

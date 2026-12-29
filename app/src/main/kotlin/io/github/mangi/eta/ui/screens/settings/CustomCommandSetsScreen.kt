@@ -266,7 +266,7 @@ internal fun CustomCommandSetsScreen(
                         R.string.custom_command_sets_launched,
                         Toast.LENGTH_SHORT,
                     ).show()
-                    onBack()
+                    // 留在第二栏不返回设置页，方便继续启动其它应用或录制/回放宏。
                 } else {
                     Toast.makeText(
                         context,

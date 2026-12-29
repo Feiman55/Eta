@@ -17,6 +17,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 
+internal enum class MacroPlayResult { SUCCESS, CANCELLED, FAILED }
+
 /**
  * 确定性宏回放，不经过大模型、不耗 token。
  *
@@ -42,7 +44,7 @@ internal object MacroPlayer {
         context: Context,
         macro: Macro,
         target: MacroTargetKind,
-        onFinished: (Boolean) -> Unit = {},
+        onFinished: (MacroPlayResult) -> Unit = {},
     ): Boolean {
         MacroOverlaySupport.bind(context)
         if (!running.compareAndSet(false, true)) {
@@ -53,15 +55,15 @@ internal object MacroPlayer {
         mutablePlayingId.value = macro.id
         val appContext = context.applicationContext
         thread(name = "eta-macro-play", isDaemon = true) {
-            val ok = runPlayback(appContext, macro, target)
+            val result = runPlayback(appContext, macro, target)
             mutablePlayingId.value = null
             running.set(false)
-            mainHandler.post { onFinished(ok) }
+            mainHandler.post { onFinished(result) }
         }
         return true
     }
 
-    private fun runPlayback(context: Context, macro: Macro, target: MacroTargetKind): Boolean {
+    private fun runPlayback(context: Context, macro: Macro, target: MacroTargetKind): MacroPlayResult {
         val displayId: Int
         val width: Int
         val height: Int
@@ -69,7 +71,7 @@ internal object MacroPlayer {
             val snap = VirtualDisplayController.snapshots.value
             if (!snap.active || snap.width <= 0 || snap.height <= 0) {
                 AndroidAgentLogger.warn("MACRO_PLAY_REJECT reason=VIRTUAL_INACTIVE id=${macro.id}")
-                return false
+                return MacroPlayResult.FAILED
             }
             displayId = snap.displayId
             width = snap.width
@@ -121,11 +123,16 @@ internal object MacroPlayer {
                 if (!sleepInterruptible(tailWait)) break
             }
         }
+        val result = when {
+            cancelRequested -> MacroPlayResult.CANCELLED
+            allOk -> MacroPlayResult.SUCCESS
+            else -> MacroPlayResult.FAILED
+        }
         AndroidAgentLogger.info(
             "MACRO_PLAY_END id=${macro.id} ok=$allOk cancelled=$cancelRequested " +
-                "rounds=$completedRounds executed=$executed displayId=$displayId",
+                "result=$result rounds=$completedRounds executed=$executed displayId=$displayId",
         )
-        return allOk && !cancelRequested
+        return result
     }
 
     private fun sleepInterruptible(waitMs: Long): Boolean {
