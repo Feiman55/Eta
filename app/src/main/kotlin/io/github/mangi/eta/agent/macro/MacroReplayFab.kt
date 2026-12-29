@@ -29,10 +29,13 @@ import kotlin.math.roundToInt
 /**
  * 每条宏独立开关对应的回放圆球：开 A 宏开关出球，球内显示宏名首字。
  * 未播放：单击主屏回放、长按虚拟屏回放、双击关闭该宏开关并收起球；播放中：单击停止，长按/双击忽略。
- * 回放中仅以绿色描边区分，文字不变；拖动始终是移动球位置。
+ * 回放中视觉隐藏为 14dp 半透明暗绿边小点，保留 28dp 透明触控区且仍可拖动；播完恢复 40dp 首字球。
  */
 internal object MacroReplayFab {
     private const val FAB_DP = 40f
+    private const val PLAYING_VISIBLE_DP = 14f
+    private const val PLAYING_TOUCH_DP = 28f
+    private const val PLAYING_OVERHANG_DP = (PLAYING_TOUCH_DP - PLAYING_VISIBLE_DP) / 2f
     private const val LONG_PRESS_MS = 550L
     private const val DOUBLE_TAP_MS = 260L
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -71,7 +74,7 @@ internal object MacroReplayFab {
         boundMacroId = macroId
         ensureObserver(context)
         if (rootView != null) {
-            updateFabText(MacroPlayer.playingId.value != null)
+            updateFabAppearance(MacroPlayer.playingId.value != null)
             AndroidAgentLogger.info("MACRO_REPLAY_FAB_BIND id=$macroId")
             return
         }
@@ -106,10 +109,11 @@ internal object MacroReplayFab {
             }
         }
         val container = FrameLayout(ctx).apply {
-            addView(fab, FrameLayout.LayoutParams(dp(FAB_DP), dp(FAB_DP)))
+            addView(fab, FrameLayout.LayoutParams(dp(FAB_DP), dp(FAB_DP), Gravity.CENTER))
         }
         fabView = fab
-        fab.setOnTouchListener { _, event -> handleFabTouch(event) }
+        // 触控监听挂在容器上：回放中容器为 28dp 透明热区，可见圆只有 14dp。
+        container.setOnTouchListener { _, event -> handleFabTouch(event) }
 
         val lp = WindowManager.LayoutParams(
             dp(FAB_DP),
@@ -130,7 +134,7 @@ internal object MacroReplayFab {
         if (!added) return
         rootView = container
         layoutParams = lp
-        updateFabText(MacroPlayer.playingId.value != null)
+        updateFabAppearance(MacroPlayer.playingId.value != null)
         AndroidAgentLogger.info("MACRO_REPLAY_FAB_SHOW id=$boundMacroId overlayType=${lp.type} x=${lp.x} y=${lp.y}")
     }
 
@@ -148,7 +152,7 @@ internal object MacroReplayFab {
                         hide()
                         return@collect
                     }
-                    updateFabText(playing != null)
+                    updateFabAppearance(playing != null)
                 }
         }
     }
@@ -159,19 +163,51 @@ internal object MacroReplayFab {
         return first.uppercaseChar().toString()
     }
 
-    private fun updateFabText(playing: Boolean) {
-        val density = appContext?.resources?.displayMetrics?.density ?: 1f
-        val strokePx = (2f * density).roundToInt().coerceAtLeast(1)
-        fabView?.apply {
-            text = initialForMacro(boundMacroId)
+    private fun updateFabAppearance(playing: Boolean) {
+        val context = appContext ?: return
+        val wm = windowManager ?: return
+        val lp = layoutParams ?: return
+        val view = rootView ?: return
+        val fab = fabView ?: return
+        val density = context.resources.displayMetrics.density
+        val dp = { value: Float -> (value * density).roundToInt() }
+        val touchPx = dp(if (playing) PLAYING_TOUCH_DP else FAB_DP)
+        val visiblePx = dp(if (playing) PLAYING_VISIBLE_DP else FAB_DP)
+        val overhang = dp(if (playing) PLAYING_OVERHANG_DP else 0f)
+        val (screenW, screenH) = MacroOverlaySupport.mainDisplaySize(context)
+        // 切换尺寸时保持可见圆中心不跳动；窗口最多允许伸出屏幕 7dp，使小点能贴齐左右上下边缘。
+        val centerX = lp.x + lp.width / 2
+        val centerY = lp.y + lp.height / 2
+        lp.width = touchPx
+        lp.height = touchPx
+        lp.x = (centerX - touchPx / 2).coerceIn(-overhang, screenW - touchPx + overhang)
+        lp.y = (centerY - touchPx / 2).coerceIn(-overhang, screenH - touchPx + overhang)
+        runCatching { wm.updateViewLayout(view, lp) }
+        (fab.layoutParams as? FrameLayout.LayoutParams)?.let { childLp ->
+            childLp.width = visiblePx
+            childLp.height = visiblePx
+            runCatching { (view as? FrameLayout)?.updateViewLayout(fab, childLp) }
+        }
+        fab.apply {
+            text = if (playing) "" else initialForMacro(boundMacroId)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.argb(220, 70, 96, 150))
-                // 回放中只在圆球边缘加绿色描边，文字仍为宏名首字。
-                if (playing) setStroke(strokePx, Color.rgb(74, 222, 128))
-                else setStroke(0, Color.TRANSPARENT)
+                setColor(
+                    if (playing) Color.argb(90, 70, 96, 150)
+                    else Color.argb(220, 70, 96, 150),
+                )
+                // 回放中保留绿边但压暗、半透明，与未播放的实心首字球形成明显对比。
+                if (playing) {
+                    setStroke((2f * density).roundToInt().coerceAtLeast(1), Color.argb(110, 74, 222, 128))
+                } else {
+                    setStroke(0, Color.TRANSPARENT)
+                }
             }
         }
+        AndroidAgentLogger.info(
+            "MACRO_REPLAY_FAB_APPEARANCE playing=$playing touchDp=${if (playing) PLAYING_TOUCH_DP else FAB_DP} " +
+                "visibleDp=${if (playing) PLAYING_VISIBLE_DP else FAB_DP} x=${lp.x} y=${lp.y}",
+        )
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -200,8 +236,20 @@ internal object MacroReplayFab {
                     mainHandler.removeCallbacks(longPressRunnable)
                 }
                 if (moved) {
-                    lp.x = downLpX + dx.roundToInt()
-                    lp.y = downLpY + dy.roundToInt()
+                    val context = appContext
+                    val playing = MacroPlayer.playingId.value != null
+                    val overhang = if (playing) {
+                        val density = context?.resources?.displayMetrics?.density ?: 1f
+                        (PLAYING_OVERHANG_DP * density).roundToInt()
+                    } else 0
+                    if (context != null) {
+                        val (screenW, screenH) = MacroOverlaySupport.mainDisplaySize(context)
+                        lp.x = (downLpX + dx.roundToInt()).coerceIn(-overhang, screenW - lp.width + overhang)
+                        lp.y = (downLpY + dy.roundToInt()).coerceIn(-overhang, screenH - lp.height + overhang)
+                    } else {
+                        lp.x = downLpX + dx.roundToInt()
+                        lp.y = downLpY + dy.roundToInt()
+                    }
                     runCatching { wm.updateViewLayout(view, lp) }
                 }
                 return true
