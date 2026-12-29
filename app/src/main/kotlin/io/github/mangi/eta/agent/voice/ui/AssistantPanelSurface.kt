@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.voice.ui
 
+import android.util.LruCache
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -32,12 +33,15 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -54,10 +58,15 @@ import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
+import kotlin.math.ceil
+import kotlin.math.pow
+import kotlin.math.sqrt
 import kotlin.math.sin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -82,8 +91,10 @@ internal data class EtaVoicePanelColors(
     val inputSecondary: Color,
     val inputTertiary: Color,
     val tertiary: Color,
+    val panelSpecular: Color,
     val chipStroke: Color,
     val idleScrim: Color,
+    val sheetScrim: Color,
     val cardScrim: Color,
     val voiceBottomCushion: Color,
     val textBottomCushion: Color,
@@ -117,8 +128,10 @@ internal fun rememberEtaVoicePanelColors(): EtaVoicePanelColors {
                 inputSecondary = scheme.onSurfaceVariantSummary,
                 inputTertiary = scheme.onSurfaceVariantSummary.copy(alpha = 0.65f),
                 tertiary = dragHandle,
+                panelSpecular = Color(0x29FFFFFF),
                 chipStroke = Color.White.copy(alpha = 0.10f),
                 idleScrim = Color(0x16000000),
+                sheetScrim = Color(0x59000000),
                 cardScrim = Color(0x38000000),
                 voiceBottomCushion = Color(0xBA060810),
                 textBottomCushion = Color(0x640D1017),
@@ -140,8 +153,10 @@ internal fun rememberEtaVoicePanelColors(): EtaVoicePanelColors {
                 inputSecondary = scheme.onSurfaceVariantSummary,
                 inputTertiary = scheme.onSurfaceVariantSummary.copy(alpha = 0.68f),
                 tertiary = dragHandle,
+                panelSpecular = Color(0xEBFFFFFF),
                 chipStroke = Color.Black.copy(alpha = 0.06f),
                 idleScrim = Color(0x08000000),
+                sheetScrim = Color(0x30000000),
                 cardScrim = Color(0x24000000),
                 voiceBottomCushion = Color(0x98080B14),
                 textBottomCushion = Color(0x16000000),
@@ -289,6 +304,119 @@ private class AssistantOverlayIndicationNode(
             drawRect(color = overlay, size = size)
         }
     }
+}
+
+/**
+ * 顶部采用连续曲率超椭圆、底部保持直角的半屏面板轮廓，使面板底边能完整贴合屏幕与导航区。
+ */
+@Immutable
+internal data class AssistantSheetShape(
+    val topRadius: Dp,
+    val cornerWeight: Float = 2.6f,
+) : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Outline {
+        if (size.width <= 0f || size.height <= 0f) {
+            return Outline.Rectangle(Rect.Zero)
+        }
+        val radiusPx = (topRadius.value * density.density)
+            .coerceIn(0f, minOf(size.width * 0.5f, size.height))
+        if (radiusPx <= 0.5f) {
+            return Outline.Rectangle(Rect(0f, 0f, size.width, size.height))
+        }
+        return Outline.Generic(buildAssistantSheetPath(size, radiusPx, cornerWeight))
+    }
+}
+
+private data class SheetCornerKey(val radiusPx: Int, val weightBits: Int)
+
+private val topSheetCornerSamples = LruCache<SheetCornerKey, FloatArray>(8)
+
+internal fun buildAssistantSheetPath(
+    size: Size,
+    radiusPx: Float,
+    cornerWeight: Float = 2.6f,
+): Path {
+    val r = radiusPx.coerceIn(0f, minOf(size.width * 0.5f, size.height))
+    val path = Path()
+    if (r <= 0.5f) {
+        path.addRect(Rect(0f, 0f, size.width, size.height))
+        return path
+    }
+    path.moveTo(0f, size.height)
+    path.lineTo(0f, r)
+    appendTopSheetRim(path, size.width, r, cornerWeight)
+    path.lineTo(size.width, size.height)
+    path.close()
+    return path
+}
+
+internal fun buildAssistantRimPath(
+    size: Size,
+    radiusPx: Float,
+    cornerWeight: Float = 2.6f,
+): Path {
+    val r = radiusPx.coerceIn(0f, minOf(size.width * 0.5f, size.height))
+    val path = Path()
+    if (r <= 0.5f) {
+        path.moveTo(0f, 0f)
+        path.lineTo(size.width, 0f)
+        return path
+    }
+    path.moveTo(0f, r)
+    appendTopSheetRim(path, size.width, r, cornerWeight)
+    return path
+}
+
+private fun appendTopSheetRim(
+    path: Path,
+    width: Float,
+    r: Float,
+    cornerWeight: Float,
+) {
+    val key = SheetCornerKey((r * 10f).toInt(), cornerWeight.toRawBits())
+    val points = topSheetCornerSamples[key] ?: sampleQuarterLpCorner(r, cornerWeight).also {
+        topSheetCornerSamples.put(key, it)
+    }
+    val count = points.size / 2
+    // 左上连续圆角：i 递增时 (r - y, r - x) 从 (0, r) 顺时针过渡到 (r, 0)。
+    for (i in 0 until count) {
+        val x = points[i * 2]
+        val y = points[i * 2 + 1]
+        path.lineTo(r - y, r - x)
+    }
+    path.lineTo(width - r, 0f)
+    // 右上连续圆角：i 递增时 (width - r + x, r - y) 从 (width - r, 0) 顺时针过渡到 (width, r)。
+    for (i in 0 until count) {
+        val x = points[i * 2]
+        val y = points[i * 2 + 1]
+        path.lineTo(width - r + x, r - y)
+    }
+}
+
+private fun sampleQuarterLpCorner(radiusPx: Float, cornerWeight: Float): FloatArray {
+    val weight = cornerWeight.coerceAtLeast(2f).toDouble()
+    val diagonal = 0.5.pow(1.0 / weight)
+    val segments = ceil(sqrt(radiusPx * (weight - 1.0) * diagonal / (4.0 * 0.05)))
+        .toInt()
+        .coerceIn(4, 48)
+    val halfCorner = DoubleArray(segments + 1) { index ->
+        (1.0 - (diagonal * index / segments).pow(weight)).pow(1.0 / weight)
+    }
+    val total = segments * 2 + 1
+    val coords = FloatArray(total * 2)
+    for (index in 0..segments * 2) {
+        val firstHalf = index <= segments
+        val halfIndex = if (firstHalf) index else segments * 2 - index
+        val a = diagonal * halfIndex / segments
+        val b = halfCorner[halfIndex]
+        coords[index * 2] = (radiusPx * if (firstHalf) a else b).toFloat()
+        coords[index * 2 + 1] = (radiusPx * if (firstHalf) b else a).toFloat()
+    }
+    return coords
 }
 
 internal enum class AssistantCapsuleElevation {

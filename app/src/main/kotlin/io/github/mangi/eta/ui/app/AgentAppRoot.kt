@@ -1990,6 +1990,7 @@ internal fun AppRoute.isSettingsDetailRoute(): Boolean = when (this) {
     AppRoute.DataBackup,
     AppRoute.Memory,
     AppRoute.LinuxEnvironment,
+    AppRoute.LocalMagpie,
     AppRoute.SharedFolders,
     is AppRoute.LinuxFiles,
     AppRoute.ModelProviders,

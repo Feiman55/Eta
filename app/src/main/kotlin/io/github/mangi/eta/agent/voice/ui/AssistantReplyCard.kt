@@ -1005,6 +1005,7 @@ private fun AssistantNoticeContent(
             SystemNoticeCode.ModelRetry -> R.string.system_notice_model_retry
             SystemNoticeCode.RuntimeFailed -> R.string.system_notice_runtime_failed
             SystemNoticeCode.Interrupted -> R.string.system_notice_interrupted
+            SystemNoticeCode.ScreenRead -> "屏幕文字记录"
         },
     )
     val text = buildString {
