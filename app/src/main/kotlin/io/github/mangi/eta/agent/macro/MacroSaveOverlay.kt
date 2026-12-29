@@ -35,12 +35,19 @@ internal object MacroSaveOverlay {
     private var appContext: Context? = null
     private var windowManager: WindowManager? = null
     private var rootView: FrameLayout? = null
+    private var saveKind: MacroKind = MacroKind.MACRO
 
     fun isShown(): Boolean = rootView != null
 
-    fun show(context: Context, draft: MacroDraft, theme: MacroSaveTheme? = null) {
+    fun show(
+        context: Context,
+        draft: MacroDraft,
+        theme: MacroSaveTheme? = null,
+        kind: MacroKind = MacroKind.MACRO,
+    ) {
         if (draft.steps.isEmpty()) return
         hide()
+        saveKind = kind
         MacroOverlaySupport.bind(context)
         if (!MacroOverlaySupport.canOverlay(context)) {
             AndroidAgentLogger.warn("MACRO_SAVE_OVERLAY_REJECT reason=NO_OVERLAY_PERMISSION")
@@ -112,7 +119,9 @@ internal object MacroSaveOverlay {
             setPadding(dp(20f), dp(18f), dp(20f), dp(18f))
         }
         card.addView(TextView(themed).apply {
-            text = context.getString(R.string.macro_save_title)
+            text = context.getString(
+                if (saveKind == MacroKind.RAPID) R.string.rapid_save_title else R.string.macro_save_title,
+            )
             textSize = 16f
             setTextColor(textPrimary)
         })
@@ -149,22 +158,27 @@ internal object MacroSaveOverlay {
                 textSize = 14f
             }
 
+        val isRapid = saveKind == MacroKind.RAPID
         val nameInput = field(
             context.getString(R.string.macro_name_label),
-            context.getString(R.string.macro_default_name),
+            context.getString(if (isRapid) R.string.rapid_default_name else R.string.macro_default_name),
             InputType.TYPE_CLASS_TEXT,
         )
         val repeatInput = field(
-            context.getString(R.string.macro_repeat_label),
-            "1",
+            context.getString(if (isRapid) R.string.rapid_loop_label else R.string.macro_repeat_label),
+            if (isRapid) MacroDefaults.DEFAULT_RAPID_LOOP.toString() else "1",
             InputType.TYPE_CLASS_NUMBER,
         )
-        val intervalInput = field(
-            context.getString(R.string.macro_interval_label),
-            "0",
-            InputType.TYPE_CLASS_NUMBER,
+        val fields = if (isRapid) listOf(nameInput, repeatInput) else listOf(
+            nameInput,
+            repeatInput,
+            field(
+                context.getString(R.string.macro_interval_label),
+                "0",
+                InputType.TYPE_CLASS_NUMBER,
+            ),
         )
-        for (input in listOf(nameInput, repeatInput, intervalInput)) {
+        for (input in fields) {
             input.setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
             card.addView(
                 input,
@@ -196,11 +210,19 @@ internal object MacroSaveOverlay {
                     Macro(
                         id = "",
                         name = nameInput.text.toString(),
-                        repeat = repeatInput.text.toString().toIntOrNull() ?: 1,
-                        intervalMs = intervalInput.text.toString().toLongOrNull() ?: 0L,
-                        steps = draft.steps,
+                        repeat = repeatInput.text.toString().toIntOrNull()
+                            ?: if (isRapid) MacroDefaults.DEFAULT_RAPID_LOOP else 1,
+                        intervalMs = if (isRapid) 0L else fields.getOrNull(2)?.text.toString().toLongOrNull() ?: 0L,
+                        steps = if (isRapid) {
+                            draft.steps.map { MacroDefaults.rapidStep(it.x, it.y) }
+                        } else {
+                            draft.steps
+                        },
                         leadWaitMs = draft.leadWaitMs,
                         tailWaitMs = draft.tailWaitMs,
+                        kind = saveKind,
+                        pressMinMs = MacroDefaults.PRESS_MIN_MS,
+                        pressMaxMs = MacroDefaults.PRESS_MAX_MS,
                     ),
                 )
                 hide()
@@ -267,6 +289,7 @@ internal object MacroSaveOverlay {
     }
 
     fun hide() {
+        saveKind = MacroKind.MACRO
         val view = rootView ?: return
         val wm = windowManager
         if (wm != null) runCatching { wm.removeView(view) }

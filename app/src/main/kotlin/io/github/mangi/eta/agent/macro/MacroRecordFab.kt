@@ -41,6 +41,8 @@ internal object MacroRecordFab {
     private var fabView: TextView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var saveTheme: MacroSaveTheme? = null
+    private var recordKind: MacroKind = MacroKind.MACRO
+    private var captureCallback: ((MacroDraft) -> Unit)? = null
     private var recording = false
     private var dragging = false
     private var moved = false
@@ -54,7 +56,12 @@ internal object MacroRecordFab {
 
     fun isShown(): Boolean = rootView != null
 
-    fun show(context: Context, theme: MacroSaveTheme? = null): Boolean {
+    fun show(
+        context: Context,
+        theme: MacroSaveTheme? = null,
+        kind: MacroKind = MacroKind.MACRO,
+        onCapture: ((MacroDraft) -> Unit)? = null,
+    ): Boolean {
         MacroOverlaySupport.bind(context)
         if (rootView != null) return true
         if (!MacroOverlaySupport.canOverlay(context)) {
@@ -72,6 +79,8 @@ internal object MacroRecordFab {
         appContext = context.applicationContext
         windowManager = wm
         saveTheme = theme
+        recordKind = kind
+        captureCallback = onCapture
         recording = false
 
         val fab = TextView(ctx).apply {
@@ -209,6 +218,7 @@ internal object MacroRecordFab {
             MacroRecorder.stop()
             MacroStore.consumeDraft()
         }
+        captureCallback = null
         hide()
     }
 
@@ -216,10 +226,19 @@ internal object MacroRecordFab {
         val context = appContext ?: return
         if (recording) {
             MacroRecorder.stop()
+            val draft = MacroStore.consumeDraft()
+            val callback = captureCallback
+            val theme = saveTheme
+            val kind = recordKind
+            captureCallback = null
             hide()
-            MacroSaveOverlay.show(context, MacroStore.consumeDraft(), saveTheme)
+            if (callback != null) {
+                callback(draft)
+            } else {
+                MacroSaveOverlay.show(context, draft, theme, kind)
+            }
         } else {
-            val started = MacroRecorder.start(context)
+            val started = MacroRecorder.start(context, recordKind)
             if (started) {
                 setRecording(context, true)
             } else {
@@ -232,6 +251,8 @@ internal object MacroRecordFab {
         mainHandler.removeCallbacks(longPressRunnable)
         observerJob?.cancel()
         observerJob = null
+        captureCallback = null
+        recordKind = MacroKind.MACRO
         val view = rootView ?: return
         val wm = windowManager
         if (wm != null) runCatching { wm.removeView(view) }

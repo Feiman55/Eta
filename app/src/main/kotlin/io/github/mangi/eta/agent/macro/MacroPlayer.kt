@@ -15,7 +15,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.random.Random
 
 internal enum class MacroPlayResult { SUCCESS, CANCELLED, FAILED }
 
@@ -62,7 +66,158 @@ internal object MacroPlayer {
         return true
     }
 
-    private fun runPlayback(context: Context, macro: Macro, target: MacroTargetKind): MacroPlayResult {
+    private fun runPlayback(context: Context, macro: Macro, target: MacroTargetKind): MacroPlayResult =
+        if (macro.kind == MacroKind.RAPID) runRapidPlayback(context, macro, target)
+        else runMacroPlayback(context, macro, target)
+
+    /** 连点：有序点序列按每步手填间隔与圆内抖动循环回放，与录制时的人手停顿完全解耦。 */
+    private fun runRapidPlayback(context: Context, macro: Macro, target: MacroTargetKind): MacroPlayResult {
+        val displayId: Int
+        val width: Int
+        val height: Int
+        if (target == MacroTargetKind.VIRTUAL) {
+            val snap = VirtualDisplayController.snapshots.value
+            if (!snap.active || snap.width <= 0 || snap.height <= 0) {
+                AndroidAgentLogger.warn("MACRO_PLAY_REJECT reason=VIRTUAL_INACTIVE id=${macro.id}")
+                return MacroPlayResult.FAILED
+            }
+            displayId = snap.displayId
+            width = snap.width
+            height = snap.height
+        } else {
+            displayId = Display.DEFAULT_DISPLAY
+            val size = MacroOverlaySupport.mainDisplaySize(context)
+            width = size.first
+            height = size.second
+        }
+        val loops = macro.repeat.coerceIn(1, MacroDefaults.MAX_LOOP)
+        val minPress = macro.pressMinMs.coerceIn(40L, 200L)
+        val maxPress = macro.pressMaxMs.coerceIn(minPress, 300L)
+        val mainSize = MacroOverlaySupport.mainDisplaySize(context)
+        // 给一小段起手缓冲，避免刚点完悬浮球就立刻落到手指/设置页上。
+        if (!sleepInterruptible(300L)) return MacroPlayResult.CANCELLED
+        var executed = 0
+        var completedLoops = 0
+        var allOk = true
+        for (round in 1..loops) {
+            completedLoops = round
+            for ((index, step) in macro.steps.withIndex()) {
+                if (cancelRequested) break
+                val wait = if (index == 0) 0L else {
+                    macro.steps[index - 1].rapidWaitMs.coerceIn(
+                        MacroDefaults.MIN_RAPID_WAIT_MS,
+                        MacroDefaults.MAX_RAPID_WAIT_MS,
+                    )
+                }
+                if (wait > 0L && !sleepInterruptible(wait)) break
+                if (cancelRequested) break
+                val press = if (maxPress <= minPress) minPress else {
+                    minPress + Random.nextLong(maxPress - minPress + 1L)
+                }
+                val ok = dispatchRapid(
+                    context = context,
+                    step = step,
+                    displayId = displayId,
+                    width = width,
+                    height = height,
+                    mainWidth = mainSize.first,
+                    mainHeight = mainSize.second,
+                    pressMs = press,
+                    round = round,
+                    index = index,
+                )
+                if (!ok) {
+                    allOk = false
+                    break
+                }
+                executed++
+            }
+            if (!allOk || cancelRequested) break
+            if (round < loops) {
+                val roundWait = macro.steps.last().rapidWaitMs.coerceIn(
+                    MacroDefaults.MIN_RAPID_WAIT_MS,
+                    MacroDefaults.MAX_RAPID_WAIT_MS,
+                )
+                if (!sleepInterruptible(roundWait)) break
+            }
+        }
+        val result = when {
+            cancelRequested -> MacroPlayResult.CANCELLED
+            allOk -> MacroPlayResult.SUCCESS
+            else -> MacroPlayResult.FAILED
+        }
+        AndroidAgentLogger.info(
+            "MACRO_PLAY_END id=${macro.id} kind=RAPID cancelled=$cancelRequested " +
+                "result=$result loops=$completedLoops executed=$executed displayId=$displayId",
+        )
+        return result
+    }
+
+    private fun dispatchRapid(
+        context: Context,
+        step: MacroStep,
+        displayId: Int,
+        width: Int,
+        height: Int,
+        mainWidth: Int,
+        mainHeight: Int,
+        pressMs: Long,
+        round: Int,
+        index: Int,
+    ): Boolean {
+        val maxX = (width - 1).coerceAtLeast(1)
+        val maxY = (height - 1).coerceAtLeast(1)
+        val radiusPx = step.jitterRadiusPx.coerceIn(0, MacroDefaults.MAX_JITTER_RADIUS_PX)
+        var jitterX = 0f
+        var jitterY = 0f
+        if (radiusPx > 0) {
+            // 圆内均匀采样（sqrt(u)*r），避免 x/y 独立随机往角落堆叠。
+            val radiusX = radiusPx.toFloat() / mainWidth.coerceAtLeast(1) * maxX
+            val radiusY = radiusPx.toFloat() / mainHeight.coerceAtLeast(1) * maxY
+            val scale = sqrt(Random.nextDouble())
+            val angle = Random.nextDouble() * 2.0 * Math.PI
+            jitterX = (cos(angle) * scale * radiusX).toFloat()
+            jitterY = (sin(angle) * scale * radiusY).toFloat()
+        }
+        val x = (step.x * maxX + jitterX).roundToInt().coerceIn(0, maxX)
+        val y = (step.y * maxY + jitterY).roundToInt().coerceIn(0, maxY)
+        val a11y = AgentAccessibilityService.current()
+        val a11yOk = if (a11y != null) {
+            runCatching {
+                a11y.gestureTap(x.toFloat(), y.toFloat(), durationMs = pressMs, displayId = displayId).ok
+            }.onFailure { error ->
+                AndroidAgentLogger.warn(
+                    "MACRO_PLAY_STEP_ERROR round=$round index=$index type=${error.javaClass.simpleName}",
+                )
+            }.getOrDefault(false)
+        } else false
+        if (a11yOk) return true
+        if (!RootAccess.isGranted && !ShizukuAccess.isGranted) {
+            AndroidAgentLogger.warn(
+                "MACRO_PLAY_FAIL round=$round index=$index displayId=$displayId reason=NO_CHANNEL",
+            )
+            return false
+        }
+        val displayArg = if (displayId == Display.DEFAULT_DISPLAY) "" else "-d $displayId "
+        val cmd = "input ${displayArg}tap $x $y"
+        val exec = BoundedRootCommandExecutor(
+            AndroidAgentLogger,
+            rootAvailable = { RootAccess.isGranted },
+        )
+        val shellOk = try {
+            exec.execute(cmd, timeoutMillis = 5_000L).ok
+        } finally {
+            exec.close()
+        }
+        if (!shellOk) {
+            AndroidAgentLogger.warn(
+                "MACRO_PLAY_FALLBACK_FAIL round=$round index=$index displayId=$displayId cmd=$cmd",
+            )
+        }
+        return shellOk
+    }
+
+    private fun runMacroPlayback(context: Context, macro: Macro, target: MacroTargetKind): MacroPlayResult {
         val displayId: Int
         val width: Int
         val height: Int

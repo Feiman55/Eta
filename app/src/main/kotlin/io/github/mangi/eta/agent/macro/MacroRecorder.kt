@@ -33,6 +33,8 @@ internal object MacroRecorder {
     private var active = false
     @Volatile
     private var forwarding = false
+    @Volatile
+    private var recordKind: MacroKind = MacroKind.MACRO
 
     private var appContext: Context? = null
     private var windowManager: WindowManager? = null
@@ -55,7 +57,7 @@ internal object MacroRecorder {
     fun isActive(): Boolean = active
 
     @SuppressLint("InflateParams")
-    fun start(context: Context): Boolean {
+    fun start(context: Context, kind: MacroKind = MacroKind.MACRO): Boolean {
         MacroOverlaySupport.bind(context)
         val a11y = AgentAccessibilityService.current()
         if (a11y == null) {
@@ -77,6 +79,7 @@ internal object MacroRecorder {
             val (width, height) = MacroOverlaySupport.mainDisplaySize(context)
             appContext = context.applicationContext
             windowManager = wm
+            recordKind = kind
             touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
             recorded.clear()
             forwardQueue.clear()
@@ -318,7 +321,7 @@ internal object MacroRecorder {
             forwardQueue.clear()
             MacroStore.setRecordedSteps(0)
             MacroStore.setRecording(false)
-            MacroStore.publishDraft(MacroDraft(steps, leadWaitMs, tail))
+            MacroStore.publishDraft(MacroDraft(steps, leadWaitMs, tail, recordKind))
             AndroidAgentLogger.info(
                 "MACRO_RECORD_STOP steps=${steps.size} leadWaitMs=$leadWaitMs tailWaitMs=$tail",
             )

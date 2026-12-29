@@ -34,11 +34,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.macro.Macro
+import io.github.mangi.eta.agent.macro.MacroDefaults
 import io.github.mangi.eta.agent.macro.MacroDraft
-import io.github.mangi.eta.agent.macro.MacroOverlaySupport
+import io.github.mangi.eta.agent.macro.MacroKind
 import io.github.mangi.eta.agent.macro.MacroPlayer
 import io.github.mangi.eta.agent.macro.MacroRecordFab
 import io.github.mangi.eta.agent.macro.MacroSaveOverlay
@@ -88,6 +88,12 @@ private data class LaunchableApp(
     val activityName: String,
 )
 
+/** 编辑态发起的补录/重取请求：replaceIndex 为 null 表示追加到末尾，否则覆盖对应步骤。 */
+private data class RapidCaptureRequest(
+    val macro: Macro,
+    val replaceIndex: Int?,
+)
+
 /** 记住上次选择/启动的应用包名；应用卸载后自动回落到列表第一个。 */
 private object CustomCommandSetsStore {
     private const val FILE = "eta_custom_command_sets"
@@ -133,9 +139,50 @@ internal fun CustomCommandSetsScreen(
     val currentColorScheme = MiuixTheme.colorScheme
 
     var editingMacro by remember { mutableStateOf<Macro?>(null) }
+    var rapidCapture by remember { mutableStateOf<RapidCaptureRequest?>(null) }
     val editName = remember { TextFieldState("") }
     val editRepeat = remember { TextFieldState("1") }
     val editInterval = remember { TextFieldState("0") }
+
+    val saveTheme = MacroSaveTheme(
+        isDark = resolvedDarkMode,
+        cardBg = currentColorScheme.surfaceVariant.toArgb(),
+        textPrimary = currentColorScheme.onSurface.toArgb(),
+        textSecondary = currentColorScheme.onSurfaceVariantSummary.toArgb(),
+        accent = currentColorScheme.primary.toArgb(),
+    )
+
+    val startRecordCapture = { kind: MacroKind, callback: ((MacroDraft) -> Unit)? ->
+        if (MacroRecordFab.show(context, saveTheme, kind, callback)) {
+            // 留在第二栏不切页，只把 Eta 压回桌面，方便打开目标应用后点球操作。
+            val home = Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_HOME)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(home) }
+        } else {
+            Toast.makeText(context, R.string.macro_record_unavailable, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val startRapidEditCapture = { current: Macro, replaceIndex: Int? ->
+        rapidCapture = RapidCaptureRequest(current, replaceIndex)
+        editingMacro = null
+        startRecordCapture(MacroKind.RAPID) { draft ->
+            val request = rapidCapture
+            rapidCapture = null
+            if (request != null) {
+                val captured = draft.steps.map { MacroDefaults.rapidStep(it.x, it.y) }
+                val nextSteps = request.macro.steps.toMutableList()
+                val target = request.replaceIndex
+                if (target != null && target in nextSteps.indices) {
+                    captured.firstOrNull()?.let { nextSteps[target] = it }
+                } else {
+                    nextSteps.addAll(captured)
+                }
+                editingMacro = request.macro.copy(steps = nextSteps.take(MacroStore.MAX_STEPS))
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         MacroStore.load(context)
@@ -152,14 +199,18 @@ internal fun CustomCommandSetsScreen(
 
     LaunchedEffect(draft) {
         if (draft.steps.isNotEmpty()) {
+            val isRapid = draft.kind == MacroKind.RAPID
             editingMacro = Macro(
                 id = "",
-                name = context.getString(R.string.macro_default_name),
-                repeat = 1,
+                name = context.getString(if (isRapid) R.string.rapid_default_name else R.string.macro_default_name),
+                repeat = if (isRapid) MacroDefaults.DEFAULT_RAPID_LOOP else 1,
                 intervalMs = 0L,
-                steps = draft.steps,
+                steps = if (isRapid) draft.steps.map { MacroDefaults.rapidStep(it.x, it.y) } else draft.steps,
                 leadWaitMs = draft.leadWaitMs,
                 tailWaitMs = draft.tailWaitMs,
+                kind = draft.kind,
+                pressMinMs = MacroDefaults.PRESS_MIN_MS,
+                pressMaxMs = MacroDefaults.PRESS_MAX_MS,
             )
             MacroStore.consumeDraft()
         }
@@ -341,7 +392,7 @@ internal fun CustomCommandSetsScreen(
                 }
             }
             GlassDialog(
-                show = editingMacro != null,
+                show = editingMacro != null && editingMacro?.kind == MacroKind.MACRO,
                 title = stringResource(R.string.macro_edit_title),
                 backdrop = currentGlassOverlayBackdrop(),
                 onDismissRequest = { editingMacro = null },
@@ -403,6 +454,21 @@ internal fun CustomCommandSetsScreen(
                     )
                 }
             }
+            val rapidTarget = editingMacro
+            if (rapidTarget != null && rapidTarget.kind == MacroKind.RAPID) {
+                RapidMacroEditDialog(
+                    macro = rapidTarget,
+                    onDismiss = { editingMacro = null },
+                    onSave = { saved ->
+                        val ok = MacroStore.save(context, saved)
+                        if (ok) {
+                            Toast.makeText(context, R.string.macro_saved, Toast.LENGTH_SHORT).show()
+                        }
+                        editingMacro = null
+                    },
+                    onCaptureStep = { current, index -> startRapidEditCapture(current, index) },
+                )
+            }
         },
     ) {
         item(key = "custom_command_sets_note") {
@@ -459,75 +525,79 @@ internal fun CustomCommandSetsScreen(
                 }
             }
         }
-        item(key = "macro_section_title") {
-            Text(
-                text = stringResource(R.string.macro_section_title),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = MiuixTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
-        }
         item(key = "macro_controls") {
-            Card(
+            Row(
                 modifier = Modifier
+                    .fillMaxWidth()
                     .padding(horizontal = 12.dp)
                     .padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    FooterHint(text = stringResource(R.string.macro_record_hint))
-                    Spacer(Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                Card(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.macro_section_title),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.onSurface,
+                        )
+                        Spacer(Modifier.height(8.dp))
                         TextButton(
                             text = stringResource(
                                 if (recordFabShown) R.string.macro_cancel_record_fab else R.string.macro_start_record,
                             ),
                             colors = ButtonDefaults.textButtonColorsPrimary(),
+                            modifier = Modifier.fillMaxWidth(),
                             onClick = {
                                 if (recordFabShown) {
                                     MacroRecorder.stop()
+                                    MacroStore.consumeDraft()
                                     MacroRecordFab.hide()
-                                } else if (AgentAccessibilityService.current() == null ||
-                                    !MacroOverlaySupport.canOverlay(context)
-                                ) {
-                                    Toast.makeText(
-                                        context,
-                                        R.string.macro_record_unavailable,
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
                                 } else {
-                                    val theme = MacroSaveTheme(
-                                        isDark = resolvedDarkMode,
-                                        cardBg = currentColorScheme.surfaceVariant.toArgb(),
-                                        textPrimary = currentColorScheme.onSurface.toArgb(),
-                                        textSecondary = currentColorScheme.onSurfaceVariantSummary.toArgb(),
-                                        accent = currentColorScheme.primary.toArgb(),
-                                    )
-                                    if (MacroRecordFab.show(context, theme)) {
-                                        // 留在第二栏不切页，只把 Eta 压回桌面，方便打开目标应用后点球录制。
-                                        val home = Intent(Intent.ACTION_MAIN)
-                                            .addCategory(Intent.CATEGORY_HOME)
-                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        runCatching { context.startActivity(home) }
-                                    } else {
-                                        Toast.makeText(
-                                            context,
-                                            R.string.macro_record_unavailable,
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    }
+                                    startRecordCapture(MacroKind.MACRO, null)
                                 }
                             },
                         )
                     }
-                    if (playingId != null) {
-                        Spacer(Modifier.height(4.dp))
+                }
+                Spacer(Modifier.width(8.dp))
+                Card(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.rapid_section_title),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.onSurface,
+                        )
+                        Spacer(Modifier.height(8.dp))
                         TextButton(
-                            text = stringResource(R.string.macro_stop_playback),
-                            onClick = { MacroPlayer.cancel() },
+                            text = stringResource(
+                                if (recordFabShown) R.string.macro_cancel_record_fab else R.string.rapid_start_record,
+                            ),
+                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                if (recordFabShown) {
+                                    MacroRecorder.stop()
+                                    MacroStore.consumeDraft()
+                                    MacroRecordFab.hide()
+                                } else {
+                                    startRecordCapture(MacroKind.RAPID, null)
+                                }
+                            },
                         )
                     }
                 }
+            }
+            if (playingId != null) {
+                TextButton(
+                    text = stringResource(R.string.macro_stop_playback),
+                    onClick = { MacroPlayer.cancel() },
+                )
             }
         }
         if (macros.isEmpty()) {
@@ -564,13 +634,24 @@ internal fun CustomCommandSetsScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.glassPopupAnchorContent(popupAnchor),
                         )
-                        Text(
-                            text = stringResource(R.string.macro_steps_info, macro.steps.size) +
-                                " · x${macro.repeat} · ${macro.intervalMs}ms",
-                            fontSize = 11.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            maxLines = 1,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = stringResource(
+                                    if (macro.kind == MacroKind.RAPID) R.string.rapid_badge
+                                    else R.string.macro_badge,
+                                ),
+                                fontSize = 10.sp,
+                                color = MiuixTheme.colorScheme.primary,
+                                maxLines = 1,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.macro_steps_short, macro.steps.size),
+                                fontSize = 11.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                maxLines = 1,
+                            )
+                        }
                     }
                     Switch(
                         checked = replayFabMacroId == macro.id,

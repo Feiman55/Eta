@@ -14,6 +14,13 @@ internal enum class MacroStepType {
     SWIPE,
 }
 
+internal enum class MacroKind {
+    /** 普通宏：按录制节奏回放手势。 */
+    MACRO,
+    /** 连点：有序点序列按手填间隔与抖动循环回放。 */
+    RAPID,
+}
+
 /** 坐标一律为主屏 0~1 归一化比例，不含任何显示ID或像素绝对值。 */
 internal data class MacroStep(
     val type: MacroStepType,
@@ -22,27 +29,58 @@ internal data class MacroStep(
     val x2: Float = 0f,
     val y2: Float = 0f,
     val durationMs: Long = 0L,
-    /** 距上一步结束的真实停顿毫秒，用于回放还原操作节奏；第一步为 0。 */
+    /** 距上一步结束的真实停顿毫秒，用于宏回放还原操作节奏；第一步为 0。 */
     val waitBeforeMs: Long = 0L,
+    /** 连点专用：本步落点圆内均匀抖动半径，单位为主屏像素，0 表示精确点。 */
+    val jitterRadiusPx: Int = MacroDefaults.JITTER_RADIUS_PX,
+    /** 连点专用：本步点完后等待下一屏/下一轮的毫秒。 */
+    val rapidWaitMs: Long = MacroDefaults.RAPID_WAIT_MS,
 )
+
+internal object MacroDefaults {
+    const val JITTER_RADIUS_PX = 10
+    const val MAX_JITTER_RADIUS_PX = 30
+    const val RAPID_WAIT_MS = 150L
+    const val MIN_RAPID_WAIT_MS = 40L
+    const val MAX_RAPID_WAIT_MS = 5_000L
+    const val PRESS_MIN_MS = 40L
+    const val PRESS_MAX_MS = 90L
+    const val MAX_LOOP = 50
+    const val DEFAULT_RAPID_LOOP = 50
+
+    fun rapidStep(x: Float, y: Float, jitterPx: Int = JITTER_RADIUS_PX, waitMs: Long = RAPID_WAIT_MS): MacroStep =
+        MacroStep(
+            type = MacroStepType.TAP,
+            x = x.coerceIn(0f, 1f),
+            y = y.coerceIn(0f, 1f),
+            jitterRadiusPx = jitterPx.coerceIn(0, MAX_JITTER_RADIUS_PX),
+            rapidWaitMs = waitMs.coerceIn(MIN_RAPID_WAIT_MS, MAX_RAPID_WAIT_MS),
+        )
+}
 
 internal data class Macro(
     val id: String,
     val name: String,
     val repeat: Int = 1,
-    /** 步骤间隔下限毫秒；0 表示完全按录制停顿回放。 */
+    /** 步骤间隔下限毫秒；0 表示完全按录制停顿回放（仅普通宏使用）。 */
     val intervalMs: Long = 0L,
     val steps: List<MacroStep> = emptyList(),
-    /** 开始采集到第一次按下的等待毫秒。 */
+    /** 开始采集到第一次按下的等待毫秒（仅普通宏使用）。 */
     val leadWaitMs: Long = 0L,
-    /** 最后一次抬手到停止录制的等待毫秒。 */
+    /** 最后一次抬手到停止录制的等待毫秒（仅普通宏使用）。 */
     val tailWaitMs: Long = 0L,
+    val kind: MacroKind = MacroKind.MACRO,
+    /** 连点专用：随机按压时长下限毫秒。 */
+    val pressMinMs: Long = MacroDefaults.PRESS_MIN_MS,
+    /** 连点专用：随机按压时长上限毫秒。 */
+    val pressMaxMs: Long = MacroDefaults.PRESS_MAX_MS,
 )
 
 internal data class MacroDraft(
     val steps: List<MacroStep> = emptyList(),
     val leadWaitMs: Long = 0L,
     val tailWaitMs: Long = 0L,
+    val kind: MacroKind = MacroKind.MACRO,
 )
 
 internal enum class MacroTargetKind {
@@ -121,12 +159,25 @@ internal object MacroStore {
 
     fun save(context: Context, macro: Macro): Boolean {
         val current = mutableMacros.value
+        val normalizedKind = macro.kind
         val normalized = macro.copy(
             id = macro.id.ifBlank { UUID.randomUUID().toString() },
             name = macro.name.trim().take(40).ifBlank { "Macro" },
-            repeat = macro.repeat.coerceIn(1, 50),
-            intervalMs = macro.intervalMs.coerceIn(0L, 2_000L),
-            steps = macro.steps.take(MAX_STEPS),
+            repeat = macro.repeat.coerceIn(1, if (normalizedKind == MacroKind.RAPID) MacroDefaults.MAX_LOOP else 50),
+            intervalMs = if (normalizedKind == MacroKind.RAPID) 0L else macro.intervalMs.coerceIn(0L, 2_000L),
+            leadWaitMs = if (normalizedKind == MacroKind.RAPID) 0L else macro.leadWaitMs.coerceIn(0L, 10_000L),
+            tailWaitMs = if (normalizedKind == MacroKind.RAPID) 0L else macro.tailWaitMs.coerceIn(0L, 10_000L),
+            pressMinMs = macro.pressMinMs.coerceIn(40L, 200L),
+            pressMaxMs = macro.pressMaxMs.coerceIn(macro.pressMinMs.coerceIn(40L, 200L), 300L),
+            steps = macro.steps.take(MAX_STEPS).map { step ->
+                val jitter = step.jitterRadiusPx.coerceIn(0, MacroDefaults.MAX_JITTER_RADIUS_PX)
+                val rapidWait = step.rapidWaitMs.coerceIn(MacroDefaults.MIN_RAPID_WAIT_MS, MacroDefaults.MAX_RAPID_WAIT_MS)
+                if (normalizedKind == MacroKind.RAPID) {
+                    MacroDefaults.rapidStep(step.x, step.y, jitter, rapidWait)
+                } else {
+                    step.copy(jitterRadiusPx = jitter, rapidWaitMs = rapidWait)
+                }
+            },
         )
         val next = if (current.any { it.id == normalized.id }) {
             current.map { if (it.id == normalized.id) normalized else it }
@@ -193,19 +244,28 @@ internal object MacroStore {
                         y2 = s.optDouble("y2", 0.0).toFloat().coerceIn(0f, 1f),
                         durationMs = s.optLong("durationMs", 0L).coerceIn(0L, 3_000L),
                         waitBeforeMs = s.optLong("waitBeforeMs", 0L).coerceIn(0L, 10_000L),
+                        jitterRadiusPx = s.optInt("jitterRadiusPx", MacroDefaults.JITTER_RADIUS_PX)
+                            .coerceIn(0, MacroDefaults.MAX_JITTER_RADIUS_PX),
+                        rapidWaitMs = s.optLong("rapidWaitMs", MacroDefaults.RAPID_WAIT_MS)
+                            .coerceIn(MacroDefaults.MIN_RAPID_WAIT_MS, MacroDefaults.MAX_RAPID_WAIT_MS),
                     ),
                 )
             }
             if (steps.isEmpty()) continue
+            val kind = runCatching { MacroKind.valueOf(obj.optString("kind", "MACRO")) }
+                .getOrDefault(MacroKind.MACRO)
             result.add(
                 Macro(
                     id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
                     name = obj.optString("name").ifBlank { "Macro" },
-                    repeat = obj.optInt("repeat", 1).coerceIn(1, 50),
+                    repeat = obj.optInt("repeat", 1).coerceIn(1, if (kind == MacroKind.RAPID) MacroDefaults.MAX_LOOP else 50),
                     intervalMs = obj.optLong("intervalMs", 0L).coerceIn(0L, 2_000L),
                     steps = steps,
                     leadWaitMs = obj.optLong("leadWaitMs", 0L).coerceIn(0L, 10_000L),
                     tailWaitMs = obj.optLong("tailWaitMs", 0L).coerceIn(0L, 10_000L),
+                    kind = kind,
+                    pressMinMs = obj.optLong("pressMinMs", MacroDefaults.PRESS_MIN_MS).coerceIn(40L, 200L),
+                    pressMaxMs = obj.optLong("pressMaxMs", MacroDefaults.PRESS_MAX_MS).coerceIn(40L, 300L),
                 ),
             )
         }
@@ -219,6 +279,11 @@ internal object MacroStore {
         put("intervalMs", intervalMs)
         if (leadWaitMs > 0L) put("leadWaitMs", leadWaitMs)
         if (tailWaitMs > 0L) put("tailWaitMs", tailWaitMs)
+        if (kind == MacroKind.RAPID) {
+            put("kind", kind.name)
+            put("pressMinMs", pressMinMs)
+            put("pressMaxMs", pressMaxMs)
+        }
         put("steps", JSONArray().apply {
             for (step in steps) put(
                 JSONObject().apply {
@@ -231,6 +296,10 @@ internal object MacroStore {
                         put("durationMs", step.durationMs)
                     }
                     if (step.waitBeforeMs > 0L) put("waitBeforeMs", step.waitBeforeMs)
+                    if (kind == MacroKind.RAPID) {
+                        put("jitterRadiusPx", step.jitterRadiusPx)
+                        put("rapidWaitMs", step.rapidWaitMs)
+                    }
                 },
             )
         })
