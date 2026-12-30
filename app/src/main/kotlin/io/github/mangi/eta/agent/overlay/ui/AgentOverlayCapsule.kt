@@ -391,6 +391,7 @@ internal fun AgentOverlayCapsule(
                         onTakeOverVirtualDisplay = onTakeOverVirtualDisplay,
                         onResumeVirtualDisplay = onResumeVirtualDisplay,
                         onFullscreenVirtualDisplay = onFullscreenVirtualDisplay,
+                        onSwitchVirtualDisplayOrientation = onSwitchVirtualDisplayOrientation,
                         onTapVirtualCanvas = onTapVirtualCanvas,
                         onSwipeVirtualCanvas = onSwipeVirtualCanvas,
                     )

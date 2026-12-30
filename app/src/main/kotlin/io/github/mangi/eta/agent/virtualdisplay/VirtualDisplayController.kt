@@ -76,7 +76,7 @@ internal object VirtualDisplayController {
         val info = runCatching {
             context.applicationContext.packageManager.getActivityInfo(
                 ComponentName(packageName, activityName),
-                PackageManager.ResolveInfoFlags.of(0L),
+                PackageManager.ComponentInfoFlags.of(0L),
             )
         }.getOrNull() ?: return null
         return when (info.screenOrientation) {
