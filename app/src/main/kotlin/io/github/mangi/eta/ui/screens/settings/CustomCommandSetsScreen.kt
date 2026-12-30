@@ -128,7 +128,6 @@ internal fun CustomCommandSetsScreen(
     var selectedApp by remember { mutableStateOf<LaunchableApp?>(null) }
     var showPicker by remember { mutableStateOf(false) }
     var launchingPackage by remember { mutableStateOf<String?>(null) }
-    var pendingOrientationApp by remember { mutableStateOf<LaunchableApp?>(null) }
 
     val macros by MacroStore.macros.collectAsStateWithLifecycle(initialValue = emptyList())
     val replayFabMacroId by MacroStore.replayFabMacroId.collectAsStateWithLifecycle(initialValue = null)
@@ -332,56 +331,18 @@ internal fun CustomCommandSetsScreen(
         }
     }
     val launch: (LaunchableApp) -> Unit = { app ->
+        val remembered = VirtualDisplayController.manualOrientation(context, app.packageName)
         val declared = VirtualDisplayController.declaredLandscape(
             context, app.packageName, app.activityName,
         )
-        val decided = declared ?: VirtualDisplayController.manualOrientation(context, app.packageName)
-        if (decided != null) {
-            performLaunch(app, decided)
-        } else {
-            pendingOrientationApp = app
-        }
+        // 用户记忆 > Manifest 声明 > 默认竖屏，不再弹方向选择框。
+        performLaunch(app, remembered ?: (declared ?: false))
     }
 
     ScaffoldPage(
         title = stringResource(R.string.custom_command_sets_title),
         onBack = onBack,
         overlay = {
-            GlassDialog(
-                show = pendingOrientationApp != null,
-                title = stringResource(R.string.virtual_display_orientation_title),
-                backdrop = currentGlassOverlayBackdrop(),
-                onDismissRequest = { pendingOrientationApp = null },
-            ) {
-                val target = pendingOrientationApp ?: return@GlassDialog
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                    Text(
-                        text = target.appName,
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    TextButton(
-                        text = stringResource(R.string.virtual_display_orientation_portrait),
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            VirtualDisplayController.rememberManualOrientation(context, target.packageName, false)
-                            pendingOrientationApp = null
-                            performLaunch(target, false)
-                        },
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    TextButton(
-                        text = stringResource(R.string.virtual_display_orientation_landscape),
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            VirtualDisplayController.rememberManualOrientation(context, target.packageName, true)
-                            pendingOrientationApp = null
-                            performLaunch(target, true)
-                        },
-                    )
-                }
-            }
             GlassDialog(
                 show = showPicker,
                 title = stringResource(R.string.custom_command_sets_select_app),

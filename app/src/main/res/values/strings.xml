@@ -1906,6 +1906,7 @@
   <string name="macro_stop_record">Stop recording</string>
   <string name="macro_record_hint">Tap the ball to record, stop to save</string>
   <string name="macro_record_unavailable">Accessibility service is required to record</string>
+<string name="macro_record_orientation_changed">Screen orientation changed. Recording stopped; please record again</string>
   <string name="macro_trigger_on">Floating key: on</string>
   <string name="macro_trigger_off">Floating key: off</string>
   <string name="macro_empty">No commands yet. Use Record macro or Record slide tap on the main display</string>

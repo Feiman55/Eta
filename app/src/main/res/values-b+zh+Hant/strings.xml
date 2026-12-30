@@ -1780,6 +1780,7 @@
   <string name="macro_stop_record">停止錄製</string>
   <string name="macro_record_hint">點懸浮球開始錄製，停止命名儲存</string>
   <string name="macro_record_unavailable">錄製需要開啟無障礙服務</string>
+<string name="macro_record_orientation_changed">螢幕方向已變化，錄製已停止，請重新錄製</string>
   <string name="macro_trigger_on">懸浮鍵：已開啟</string>
   <string name="macro_trigger_off">懸浮鍵：已關閉</string>
   <string name="macro_empty">還沒有指令，點「建巨集錄製」或「滑點錄製」在主螢幕操作一遍</string>

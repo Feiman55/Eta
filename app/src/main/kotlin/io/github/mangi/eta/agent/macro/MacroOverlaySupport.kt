@@ -37,6 +37,15 @@ internal object MacroOverlaySupport {
         overlayContext(context).getSystemService(Context.WINDOW_SERVICE) as? WindowManager
 
     fun mainDisplaySize(context: Context): Pair<Int, Int> {
+        // [Eta-Fork] 优先使用当前旋转窗口的实时最大边界，避免 Service 上下文中
+        // Display 指标滞后导致横屏按竖屏尺寸归一化。
+        val wm = windowManager(context)
+        if (wm != null) {
+            val bounds = runCatching { wm.maximumWindowMetrics.bounds }.getOrNull()
+            if (bounds != null && bounds.width() > 0 && bounds.height() > 0) {
+                return bounds.width() to bounds.height()
+            }
+        }
         val dm = (overlayContext(context).getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager)
             ?.getDisplay(Display.DEFAULT_DISPLAY)
         val metrics = DisplayMetrics()
