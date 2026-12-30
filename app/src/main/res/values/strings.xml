@@ -17,10 +17,12 @@
     <string name="overlay_virtual_fullscreen">Fullscreen</string>
     <string name="overlay_virtual_landscape">Landscape</string>
     <string name="overlay_virtual_portrait">Portrait</string>
+    <string name="overlay_virtual_switch_orientation">Switch orientation</string>
     <string name="virtual_display_orientation_title">Choose virtual display orientation</string>
     <string name="virtual_display_orientation_portrait">Portrait</string>
     <string name="virtual_display_orientation_landscape">Landscape</string>
     <string name="macro_play_orientation_mismatch">Recorded in a different orientation. Switch back before playback</string>
+    <string name="macro_record_orientation_changed">Screen orientation changed. Recording stopped; please record again</string>
     <string name="overlay_virtual_collapse">Collapse stage</string>
     <string name="overlay_result_open_virtual_app">Open screen</string>
   <string name="permission_local_network_title">Local network</string>
@@ -1906,7 +1908,6 @@
   <string name="macro_stop_record">Stop recording</string>
   <string name="macro_record_hint">Tap the ball to record, stop to save</string>
   <string name="macro_record_unavailable">Accessibility service is required to record</string>
-<string name="macro_record_orientation_changed">Screen orientation changed. Recording stopped; please record again</string>
   <string name="macro_trigger_on">Floating key: on</string>
   <string name="macro_trigger_off">Floating key: off</string>
   <string name="macro_empty">No commands yet. Use Record macro or Record slide tap on the main display</string>

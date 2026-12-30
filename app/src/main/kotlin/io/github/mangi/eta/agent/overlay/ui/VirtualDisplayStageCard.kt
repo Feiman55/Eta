@@ -161,7 +161,6 @@ internal fun VirtualDisplayStageSection(
     onTakeOver: () -> Unit,
     onResumeAuto: () -> Unit,
     onFullscreen: () -> Unit,
-    onSwitchOrientation: () -> Unit = {},
     onTapCanvas: (Float, Float, Boolean) -> Unit,
     onSwipeCanvas: (Float, Float, Float, Float, Int) -> Unit,
     modifier: Modifier = Modifier,
@@ -325,21 +324,6 @@ internal fun VirtualDisplayStageSection(
                 accent = accent,
                 onClick = onFullscreen,
             )
-            if (snapshot.manualSession) {
-                Spacer(Modifier.width(6.dp))
-                StagePillButton(
-                    label = stringResource(
-                        if (snapshot.landscape) {
-                            R.string.overlay_virtual_portrait
-                        } else {
-                            R.string.overlay_virtual_landscape
-                        },
-                    ),
-                    highlighted = false,
-                    accent = accent,
-                    onClick = onSwitchOrientation,
-                )
-            }
         }
     }
 }
