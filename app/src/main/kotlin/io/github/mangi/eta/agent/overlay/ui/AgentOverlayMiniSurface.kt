@@ -267,6 +267,7 @@ internal fun OverlayMiniOrb(
  *
  * 仅占用屏幕边缘约 16.dp 宽度，内置柔和呼吸的纵向光刃；
  * 后台虚拟屏产生触控动作时同步泛起微光脉冲。
+ * [Eta-Fork] 手动节能挂机态停止呼吸动画，固定静态亮度以降低常驻合成开销。
  */
 @Composable
 internal fun OverlayEdgePeekBlade(
@@ -274,6 +275,7 @@ internal fun OverlayEdgePeekBlade(
     edge: OverlayDockEdge,
     accent: Color,
     touchSequence: Long,
+    ecoMode: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val pulse = remember { Animatable(0f) }
@@ -284,7 +286,7 @@ internal fun OverlayEdgePeekBlade(
         }
     }
 
-    val breatheState = if (phase == AgentOverlayPhase.RUNNING) {
+    val breatheState = if (phase == AgentOverlayPhase.RUNNING && !ecoMode) {
         val transition = rememberInfiniteTransition(label = "edge_peek_breathe")
         transition.animateFloat(
             initialValue = 0.48f,

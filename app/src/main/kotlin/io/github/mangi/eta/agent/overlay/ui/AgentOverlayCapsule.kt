@@ -344,6 +344,7 @@ internal fun AgentOverlayCapsule(
                     edge = spatialState.activeEdge,
                     accent = accent,
                     touchSequence = virtualDisplay.touchEffect?.sequence ?: 0L,
+                    ecoMode = virtualDisplay.manualSession && virtualDisplay.ecoMode,
                 )
             },
             stageContent = if (showStageContent) {
