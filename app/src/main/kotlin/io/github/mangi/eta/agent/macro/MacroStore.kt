@@ -49,13 +49,29 @@ internal object MacroDefaults {
     const val DEFAULT_RAPID_LOOP = 1
 
     fun rapidStep(x: Float, y: Float, jitterPx: Int = JITTER_RADIUS_PX, waitMs: Long = RAPID_WAIT_MS): MacroStep =
-        MacroStep(
-            type = MacroStepType.TAP,
-            x = x.coerceIn(0f, 1f),
-            y = y.coerceIn(0f, 1f),
-            jitterRadiusPx = jitterPx.coerceIn(0, MAX_JITTER_RADIUS_PX),
-            rapidWaitMs = waitMs.coerceIn(MIN_RAPID_WAIT_MS, MAX_RAPID_WAIT_MS),
+        rapidStepFrom(
+            MacroStep(type = MacroStepType.TAP, x = x, y = y),
+            jitterPx = jitterPx,
+            waitMs = waitMs,
         )
+
+    /** 连点步骤构造：保留点/滑类型、滑动终点与录制时长，仅规整连点专用参数。 */
+    fun rapidStepFrom(
+        step: MacroStep,
+        jitterPx: Int = step.jitterRadiusPx,
+        waitMs: Long = step.rapidWaitMs,
+    ): MacroStep = step.copy(
+        x = step.x.coerceIn(0f, 1f),
+        y = step.y.coerceIn(0f, 1f),
+        x2 = step.x2.coerceIn(0f, 1f),
+        y2 = step.y2.coerceIn(0f, 1f),
+        durationMs = if (step.type == MacroStepType.SWIPE) {
+            step.durationMs.coerceIn(100L, 1_000L)
+        } else 0L,
+        waitBeforeMs = 0L,
+        jitterRadiusPx = jitterPx.coerceIn(0, MAX_JITTER_RADIUS_PX),
+        rapidWaitMs = waitMs.coerceIn(MIN_RAPID_WAIT_MS, MAX_RAPID_WAIT_MS),
+    )
 }
 
 internal data class Macro(
@@ -173,7 +189,7 @@ internal object MacroStore {
                 val jitter = step.jitterRadiusPx.coerceIn(0, MacroDefaults.MAX_JITTER_RADIUS_PX)
                 val rapidWait = step.rapidWaitMs.coerceIn(MacroDefaults.MIN_RAPID_WAIT_MS, MacroDefaults.MAX_RAPID_WAIT_MS)
                 if (normalizedKind == MacroKind.RAPID) {
-                    MacroDefaults.rapidStep(step.x, step.y, jitter, rapidWait)
+                    MacroDefaults.rapidStepFrom(step, jitter, rapidWait)
                 } else {
                     step.copy(jitterRadiusPx = jitter, rapidWaitMs = rapidWait)
                 }

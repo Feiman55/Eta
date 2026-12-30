@@ -1903,7 +1903,7 @@
   <string name="macro_record_unavailable">Accessibility service is required to record</string>
   <string name="macro_trigger_on">Floating key: on</string>
   <string name="macro_trigger_off">Floating key: off</string>
-  <string name="macro_empty">No commands yet. Use Record macro or Record rapid tap on the main display</string>
+  <string name="macro_empty">No commands yet. Use Record macro or Record slide tap on the main display</string>
   <string name="macro_play_main">Play on main</string>
   <string name="macro_play_virtual">Play on virtual</string>
   <string name="macro_edit">Edit</string>
@@ -1924,12 +1924,12 @@
   <string name="macro_replay_fab_switch">Replay button</string>
   <string name="macro_badge">Macro</string>
   <string name="macro_steps_short">%1$d steps</string>
-  <string name="rapid_section_title">Rapid tap</string>
-  <string name="rapid_start_record">Record rapid tap</string>
-  <string name="rapid_badge">Rapid</string>
-  <string name="rapid_save_title">Save rapid tap</string>
-  <string name="rapid_default_name">Rapid tap</string>
-  <string name="rapid_edit_title">Edit rapid tap</string>
+  <string name="rapid_section_title">Slide tap</string>
+  <string name="rapid_start_record">Record slide tap</string>
+  <string name="rapid_badge">Slide</string>
+  <string name="rapid_save_title">Save slide tap</string>
+  <string name="rapid_default_name">Slide tap</string>
+  <string name="rapid_edit_title">Edit slide tap</string>
   <string name="rapid_loop_label">Loop count (1-50)</string>
   <string name="rapid_name_label">Skill name</string>
   <string name="rapid_loop_short_label">Loops</string>

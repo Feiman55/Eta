@@ -214,7 +214,7 @@ internal object MacroSaveOverlay {
                             ?: if (isRapid) MacroDefaults.DEFAULT_RAPID_LOOP else 1,
                         intervalMs = if (isRapid) 0L else fields.getOrNull(2)?.text.toString().toLongOrNull() ?: 0L,
                         steps = if (isRapid) {
-                            draft.steps.map { MacroDefaults.rapidStep(it.x, it.y) }
+                            draft.steps.map { MacroDefaults.rapidStepFrom(it) }
                         } else {
                             draft.steps
                         },

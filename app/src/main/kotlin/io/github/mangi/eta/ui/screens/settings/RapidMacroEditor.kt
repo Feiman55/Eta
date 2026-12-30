@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.macro.Macro
 import io.github.mangi.eta.agent.macro.MacroDefaults
+import io.github.mangi.eta.agent.macro.MacroStepType
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import top.yukonga.miuix.kmp.basic.Text
@@ -201,7 +202,7 @@ internal fun RapidMacroEditDialog(
                 ?: MacroDefaults.RAPID_WAIT_MS
             val jitter = fields[index].jitter.text.toString().toIntOrNull()
                 ?: MacroDefaults.JITTER_RADIUS_PX
-            MacroDefaults.rapidStep(step.x, step.y, jitter, wait)
+            MacroDefaults.rapidStepFrom(step, jitter, wait)
         }
         return macro.copy(
             name = nameState.text.toString(),
@@ -265,9 +266,15 @@ internal fun RapidMacroEditDialog(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            val coordLabel = if (step.type == MacroStepType.SWIPE) {
+                                " (${"%.2f".format(step.x)}, ${"%.2f".format(step.y)})" +
+                                    "→(${"%.2f".format(step.x2)}, ${"%.2f".format(step.y2)})" +
+                                    " · ${step.durationMs.coerceIn(100L, 1_000L)}ms"
+                            } else {
+                                " (${"%.2f".format(step.x)}, ${"%.2f".format(step.y)})"
+                            }
                             Text(
-                                text = stringResource(R.string.rapid_step_index, index + 1) +
-                                    " (${"%.2f".format(step.x)}, ${"%.2f".format(step.y)})",
+                                text = stringResource(R.string.rapid_step_index, index + 1) + coordLabel,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = MiuixTheme.colorScheme.onSurface,

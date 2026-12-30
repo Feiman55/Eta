@@ -191,12 +191,27 @@ internal object MacroPlayer {
             jitterX = (cos(angle) * scale * radiusX).toFloat()
             jitterY = (sin(angle) * scale * radiusY).toFloat()
         }
+        // 滑动时起点与终点叠加同一抖动向量，保持轨迹方向与长度不变；0 抖动即精确手势。
         val x = (step.x * maxX + jitterX).roundToInt().coerceIn(0, maxX)
         val y = (step.y * maxY + jitterY).roundToInt().coerceIn(0, maxY)
+        val x2 = (step.x2 * maxX + jitterX).roundToInt().coerceIn(0, maxX)
+        val y2 = (step.y2 * maxY + jitterY).roundToInt().coerceIn(0, maxY)
+        val duration = step.durationMs.coerceIn(100L, 1_000L)
         val a11y = AgentAccessibilityService.current()
         val a11yOk = if (a11y != null) {
             runCatching {
-                a11y.gestureTap(x.toFloat(), y.toFloat(), durationMs = pressMs, displayId = displayId).ok
+                if (step.type == MacroStepType.TAP) {
+                    a11y.gestureTap(x.toFloat(), y.toFloat(), durationMs = pressMs, displayId = displayId).ok
+                } else {
+                    a11y.gestureSwipe(
+                        x.toFloat(),
+                        y.toFloat(),
+                        x2.toFloat(),
+                        y2.toFloat(),
+                        durationMs = duration,
+                        displayId = displayId,
+                    ).ok
+                }
             }.onFailure { error ->
                 AndroidAgentLogger.warn(
                     "MACRO_PLAY_STEP_ERROR round=$round index=$index type=${error.javaClass.simpleName}",
@@ -206,12 +221,16 @@ internal object MacroPlayer {
         if (a11yOk) return true
         if (!RootAccess.isGranted && !ShizukuAccess.isGranted) {
             AndroidAgentLogger.warn(
-                "MACRO_PLAY_FAIL round=$round index=$index displayId=$displayId reason=NO_CHANNEL",
+                "MACRO_PLAY_FAIL round=$round index=$index step=${step.type} displayId=$displayId reason=NO_CHANNEL",
             )
             return false
         }
         val displayArg = if (displayId == Display.DEFAULT_DISPLAY) "" else "-d $displayId "
-        val cmd = "input ${displayArg}tap $x $y"
+        val cmd = if (step.type == MacroStepType.TAP) {
+            "input ${displayArg}tap $x $y"
+        } else {
+            "input ${displayArg}swipe $x $y $x2 $y2 $duration"
+        }
         // 回落通道整段异常兜底：任何异常折算为单步失败，不中断回放状态机。
         val shellOk = runCatching {
             val exec = BoundedRootCommandExecutor(

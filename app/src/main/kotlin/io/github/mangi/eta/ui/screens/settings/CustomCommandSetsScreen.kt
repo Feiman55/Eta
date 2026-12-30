@@ -171,11 +171,18 @@ internal fun CustomCommandSetsScreen(
             val request = rapidCapture
             rapidCapture = null
             if (request != null) {
-                val captured = draft.steps.map { MacroDefaults.rapidStep(it.x, it.y) }
+                val captured = draft.steps.map { MacroDefaults.rapidStepFrom(it) }
                 val nextSteps = request.macro.steps.toMutableList()
                 val target = request.replaceIndex
                 if (target != null && target in nextSteps.indices) {
-                    captured.firstOrNull()?.let { nextSteps[target] = it }
+                    // 重取只替换坐标与手势类型，沿用该步已填的间隔与抖动。
+                    captured.firstOrNull()?.let { fresh ->
+                        val old = nextSteps[target]
+                        nextSteps[target] = fresh.copy(
+                            jitterRadiusPx = old.jitterRadiusPx,
+                            rapidWaitMs = old.rapidWaitMs,
+                        )
+                    }
                 } else {
                     nextSteps.addAll(captured)
                 }
@@ -205,7 +212,7 @@ internal fun CustomCommandSetsScreen(
                 name = context.getString(if (isRapid) R.string.rapid_default_name else R.string.macro_default_name),
                 repeat = if (isRapid) MacroDefaults.DEFAULT_RAPID_LOOP else 1,
                 intervalMs = 0L,
-                steps = if (isRapid) draft.steps.map { MacroDefaults.rapidStep(it.x, it.y) } else draft.steps,
+                steps = if (isRapid) draft.steps.map { MacroDefaults.rapidStepFrom(it) } else draft.steps,
                 leadWaitMs = draft.leadWaitMs,
                 tailWaitMs = draft.tailWaitMs,
                 kind = draft.kind,
@@ -611,12 +618,12 @@ internal fun CustomCommandSetsScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(

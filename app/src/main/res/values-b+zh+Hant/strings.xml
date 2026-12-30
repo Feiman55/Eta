@@ -1777,7 +1777,7 @@
   <string name="macro_record_unavailable">錄製需要開啟無障礙服務</string>
   <string name="macro_trigger_on">懸浮鍵：已開啟</string>
   <string name="macro_trigger_off">懸浮鍵：已關閉</string>
-  <string name="macro_empty">還沒有指令，點「建巨集錄製」或「連點錄製」在主螢幕操作一遍</string>
+  <string name="macro_empty">還沒有指令，點「建巨集錄製」或「滑點錄製」在主螢幕操作一遍</string>
   <string name="macro_play_main">主螢幕播放</string>
   <string name="macro_play_virtual">虛擬螢幕播放</string>
   <string name="macro_edit">編輯</string>
@@ -1798,12 +1798,12 @@
   <string name="macro_replay_fab_switch">回放懸浮球</string>
   <string name="macro_badge">巨集</string>
   <string name="macro_steps_short">%1$d 步</string>
-  <string name="rapid_section_title">連點</string>
-  <string name="rapid_start_record">連點錄製</string>
-  <string name="rapid_badge">連點</string>
-  <string name="rapid_save_title">儲存連點</string>
-  <string name="rapid_default_name">連點</string>
-  <string name="rapid_edit_title">編輯連點</string>
+  <string name="rapid_section_title">滑點</string>
+  <string name="rapid_start_record">滑點錄製</string>
+  <string name="rapid_badge">滑點</string>
+  <string name="rapid_save_title">儲存滑點</string>
+  <string name="rapid_default_name">滑點</string>
+  <string name="rapid_edit_title">編輯滑點</string>
   <string name="rapid_loop_label">循環次數（1-50）</string>
   <string name="rapid_name_label">技能名稱</string>
   <string name="rapid_loop_short_label">循環</string>
