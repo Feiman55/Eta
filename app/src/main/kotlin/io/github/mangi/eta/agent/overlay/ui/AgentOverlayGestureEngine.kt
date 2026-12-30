@@ -51,12 +51,17 @@ internal class AgentOverlayGestureEngine(
     var isAnimatingFlight: Boolean = false
         private set
 
+    var hasActivePointer: Boolean = false
+        private set
+
     fun cancelActiveMotion() {
         flightJob?.cancel()
         flightJob = null
         isDragging = false
         isAnimatingFlight = false
+        hasActivePointer = false
         spatialState.isPressed = false
+        onTouchProxySyncRequired()
     }
 
     fun destroy() {
@@ -101,6 +106,7 @@ internal class AgentOverlayGestureEngine(
 
         touchProxyView.setOnTouchListener { _, event ->
             if (!shouldInterceptCollapsedTouch()) {
+                hasActivePointer = false
                 if (spatialState.isPressed) spatialState.isPressed = false
                 return@setOnTouchListener false
             }
@@ -124,6 +130,7 @@ internal class AgentOverlayGestureEngine(
                     grabRatioX = ((rawX - rect.left) / rect.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
                     grabRatioY = ((rawY - rect.top) / rect.height.coerceAtLeast(1f)).coerceIn(0f, 1f)
                     isDragging = false
+                    hasActivePointer = true
                     spatialState.isPressed = true
 
                     recycleTracker()
@@ -186,6 +193,7 @@ internal class AgentOverlayGestureEngine(
                     val idx = event.findPointerIndex(activePointerId).takeIf { it >= 0 } ?: 0
                     velocityTracker?.let { addRawMovement(it, event, idx) }
                     spatialState.isPressed = false
+                    hasActivePointer = false
 
                     if (!isDragging) {
                         recycleTracker()
@@ -235,6 +243,7 @@ internal class AgentOverlayGestureEngine(
 
                 MotionEvent.ACTION_CANCEL -> {
                     spatialState.isPressed = false
+                    hasActivePointer = false
                     recycleTracker()
                     activePointerId = MotionEvent.INVALID_POINTER_ID
                     if (isDragging) {

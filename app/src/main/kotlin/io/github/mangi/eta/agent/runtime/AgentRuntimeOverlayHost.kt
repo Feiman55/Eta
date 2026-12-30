@@ -121,7 +121,7 @@ internal class AgentRuntimeOverlayHost(
             spatialState = spatialState,
             isVirtualDisplayActive = { virtualDisplayState.value.active },
             shouldInterceptCollapsedTouch = {
-                !capsuleExpanded.value && !isCollapsingStage && !capsuleYielded.value
+                !capsuleExpanded.value && !capsuleYielded.value
             },
             onInteractionStarted = ::cancelAutoSidePark,
             onTouchProxySyncRequired = ::syncOverlayWindowFlagsAndProxy,
@@ -142,10 +142,7 @@ internal class AgentRuntimeOverlayHost(
                 val vp = spatialState.viewport
                 return Rect(0, 0, vp.widthPx, vp.heightPx)
             }
-            // 松手飞行或收起回落途中，全屏舞台与触控代理均处于 FLAG_NOT_TOUCHABLE，无需阻塞等待。
-            if (isCollapsingStage || gestureEngine.isAnimatingFlight) {
-                return null
-            }
+            // 收起/飞行期间热区已提前落位并保持开启，仍需参与 Agent 手势避让判定。
             val compact = spatialState.compactBounds
             return Rect(
                 compact.x - slop,
@@ -521,6 +518,21 @@ internal class AgentRuntimeOverlayHost(
     private fun collapseCapsule() {
         if (!capsuleExpanded.value) return
         isCollapsingStage = true
+        // Pre-position the touch proxy at the final collapsed bounds before the
+        // compose shrink animation starts, so a tap on the just-appeared mini
+        // window is never swallowed by a not-yet-updated touch window.
+        val collapsedRect = AgentOverlayDockGeometry.resolveAnchorRect(
+            anchor = spatialState.anchor,
+            viewport = spatialState.viewport,
+            metrics = spatialState.metrics,
+            virtualDisplayActive = virtualDisplayState.value.active,
+        )
+        spatialState.compactBounds = AgentOverlayDockGeometry.resolveCompactWindowBounds(
+            cardRect = collapsedRect,
+            anchor = spatialState.anchor,
+            viewport = spatialState.viewport,
+            metrics = spatialState.metrics,
+        )
         if (capsuleSupplementFocusable.value) {
             setCapsuleInputMode(focusable = false)
         }
@@ -681,23 +693,28 @@ internal class AgentRuntimeOverlayHost(
             }
         }
 
-        // 2. 手指正在拖动隐形代理时不更新其窗口框，保持手势输入通道连续无抖动。
-        if (gestureEngine.isDragging) return
+        // 2. 手指按住或拖动隐形代理时不更新其窗口框，保持手势输入通道连续无抖动。
+        if (gestureEngine.hasActivePointer || gestureEngine.isDragging) return
 
         val proxy = touchProxyView
         val proxyLp = touchProxyParams
         if (proxy != null && proxyLp != null) {
-            val compact = AgentOverlayDockGeometry.resolveCompactWindowBounds(
-                cardRect = spatialState.collapsedRect,
-                anchor = spatialState.anchor,
-                viewport = spatialState.viewport,
-                metrics = spatialState.metrics,
-            )
+            // 折叠/飞行动画期间，终态热区已由 collapseCapsule / animateFlightToAnchor
+            // 预先写入 compactBounds；此时不能用动画中间帧 collapsedRect 现算，否则
+            // 热区会滞后于视觉落位并造成缩小态刚出现时的点击穿透。
+            val settling = isCollapsingStage || gestureEngine.isAnimatingFlight
+            val compact = if (settling) {
+                spatialState.compactBounds
+            } else {
+                AgentOverlayDockGeometry.resolveCompactWindowBounds(
+                    cardRect = spatialState.collapsedRect,
+                    anchor = spatialState.anchor,
+                    viewport = spatialState.viewport,
+                    metrics = spatialState.metrics,
+                )
+            }
             spatialState.compactBounds = compact
-            val proxyTouchable = !capsuleExpanded.value &&
-                !isCollapsingStage &&
-                !gestureEngine.isAnimatingFlight &&
-                !capsuleYielded.value
+            val proxyTouchable = !capsuleExpanded.value && !capsuleYielded.value
             var nextProxyFlags = BASE_TOUCH_PROXY_FLAGS
             if (!proxyTouchable) {
                 nextProxyFlags = nextProxyFlags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
