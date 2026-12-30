@@ -589,7 +589,11 @@ private fun CollapsedCapsuleRow(
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        OverlayPhaseIndicator(phase = state.phase, accent = accent)
+        OverlayPhaseIndicator(
+            phase = state.phase,
+            accent = accent,
+            ecoMode = virtualDisplay.manualSession && virtualDisplay.ecoMode,
+        )
         Spacer(Modifier.width(9.dp))
         Column(modifier = Modifier.weight(1f)) {
             StatusTextHeadline(statusText = statusText)
@@ -641,7 +645,11 @@ private fun ExpandedStagePanel(
                 .padding(start = 14.dp, end = 16.dp, top = 11.dp, bottom = 9.5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OverlayPhaseIndicator(phase = state.phase, accent = accent)
+            OverlayPhaseIndicator(
+            phase = state.phase,
+            accent = accent,
+            ecoMode = virtualDisplay.manualSession && virtualDisplay.ecoMode,
+        )
             Spacer(Modifier.width(9.dp))
             Column(modifier = Modifier.weight(1f)) {
                 StatusTextHeadline(statusText = statusText)

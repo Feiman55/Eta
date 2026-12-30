@@ -49,8 +49,6 @@ import org.lsposed.hiddenapibypass.HiddenApiBypass
  */
 internal object VirtualDisplayController {
 
-    /** [Eta-Fork] 节能态每 1.5s 只缓存一帧全尺寸位图，不更新 UI 预览。 */
-    private const val ECO_FRAME_CACHE_INTERVAL_MS = 1_500L
 
     private val lock = Any()
     private val creationLock = Any()
@@ -69,8 +67,6 @@ internal object VirtualDisplayController {
     private var lastUiFrameAtElapsedMs: Long = 0L
     @Volatile
     private var lastFrameAtElapsedMs: Long = 0L
-    @Volatile
-    private var lastEcoCacheAtElapsedMs: Long = 0L
     @Volatile
     private var sessionRootAvailable: () -> Boolean = { RootAccess.isGranted }
     @Volatile
@@ -106,7 +102,6 @@ internal object VirtualDisplayController {
             val pkg = current.packageName
             if (enabled) {
                 highFrequencyPreview = false
-                lastEcoCacheAtElapsedMs = 0L
                 if (pkg.isNotBlank()) allowPackageAudioFocus(pkg)
             } else {
                 lastUiFrameAtElapsedMs = 0L
@@ -702,7 +697,6 @@ internal object VirtualDisplayController {
             latestFullBitmap = null
             lastUiFrameAtElapsedMs = 0L
             lastFrameAtElapsedMs = 0L
-            lastEcoCacheAtElapsedMs = 0L
             sessionRootAvailable = { RootAccess.isGranted }
             sessionAppContext = null
             detached to traceLine
@@ -726,25 +720,8 @@ internal object VirtualDisplayController {
             val current = mutableSnapshots.value
             if (current.active && current.manualSession && current.ecoMode) {
                 // [Eta-Fork] 节能挂机：持续消费 ImageReader 避免阻塞 SurfaceFlinger，
-                // 只每 1.5s 缓存一帧全尺寸位图，绝不更新 UI 预览与 frameSequence。
-                val shouldCache = now - lastEcoCacheAtElapsedMs >= ECO_FRAME_CACHE_INTERVAL_MS ||
-                    latestFullBitmap == null
-                if (shouldCache) {
-                    val bitmap = decodeImageToBitmap(image) ?: return
-                    var oldBitmap: Bitmap? = null
-                    synchronized(lock) {
-                        if (sessionState.active == null || displayResources?.reader !== reader) {
-                            bitmap.recycle()
-                            return
-                        }
-                        lastEcoCacheAtElapsedMs = now
-                        oldBitmap = latestFullBitmap
-                        latestFullBitmap = bitmap
-                    }
-                    oldBitmap?.let { old ->
-                        if (!old.isRecycled) old.recycle()
-                    }
-                }
+                // 不解码、不更新 UI 预览与 frameSequence；接管/全屏时由
+                // refreshLatestFrame() 按需抓取最新一帧。
                 return
             }
             val minIntervalMs = if (highFrequencyPreview) 30L else 160L

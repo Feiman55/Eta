@@ -47,19 +47,21 @@ import io.github.mangi.eta.agent.virtualdisplay.VirtualTouchEffect
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** 运行中是旋转的弧形光点，暂停为静止空心环，结束为实心点；只在运行时持有帧动画。 */
+/** [Eta-Fork] 手动节能挂机态停掉旋转/呼吸动画，改静态空心环。 */
 @Composable
 internal fun OverlayPhaseIndicator(
     phase: AgentOverlayPhase,
     accent: Color,
     size: Dp = 14.dp,
+    ecoMode: Boolean = false,
 ) {
-    if (phase != AgentOverlayPhase.RUNNING) {
+    if (phase != AgentOverlayPhase.RUNNING || ecoMode) {
         Box(
             modifier = Modifier
                 .size(size)
                 .drawBehind {
                     val radius = this.size.minDimension / 2f
-                    if (phase == AgentOverlayPhase.PAUSED) {
+                    if (phase == AgentOverlayPhase.PAUSED || ecoMode) {
                         drawCircle(accent, radius * 0.78f, style = Stroke(radius * 0.32f))
                     } else {
                         drawCircle(accent, radius * 0.6f)
@@ -170,6 +172,7 @@ internal fun VirtualDisplayMiniPip(
                 phase = phase,
                 accent = accent,
                 size = 16.dp,
+                ecoMode = snapshot.manualSession && snapshot.ecoMode,
             )
         }
 
