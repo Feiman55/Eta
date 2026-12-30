@@ -371,12 +371,14 @@ internal class AgentRuntimeOverlayHost(
                     },
                     onFullscreenVirtualDisplay = ::requestFullscreenVirtualDisplay,
                     onTapVirtualCanvas = { nx, ny, longPress ->
-                        if (VirtualDisplayController.isManualEcoMode()) return@onTapVirtualCanvas
-                        VirtualDisplayController.dispatchUserTapOnCanvas(nx, ny, longPress)
+                        if (!VirtualDisplayController.isManualEcoMode()) {
+                            VirtualDisplayController.dispatchUserTapOnCanvas(nx, ny, longPress)
+                        }
                     },
                     onSwipeVirtualCanvas = { sx, sy, ex, ey, durationMs ->
-                        if (VirtualDisplayController.isManualEcoMode()) return@onSwipeVirtualCanvas
-                        VirtualDisplayController.dispatchUserSwipeOnCanvas(sx, sy, ex, ey, durationMs)
+                        if (!VirtualDisplayController.isManualEcoMode()) {
+                            VirtualDisplayController.dispatchUserSwipeOnCanvas(sx, sy, ex, ey, durationMs)
+                        }
                     },
                 )
             }
