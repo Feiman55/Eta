@@ -223,6 +223,7 @@ internal class AgentRuntimeOverlayHost(
 
     fun updateVirtualDisplay(snapshot: VirtualDisplaySnapshot): Boolean {
         val wasActive = virtualDisplayState.value.active
+        AgentOverlayDockGeometry.virtualDisplayLandscape = snapshot.active && snapshot.landscape
         virtualDisplayState.value = snapshot
         if (wasActive != snapshot.active) {
             if (!snapshot.active) {
@@ -367,6 +368,9 @@ internal class AgentRuntimeOverlayHost(
                         }
                     },
                     onFullscreenVirtualDisplay = ::requestFullscreenVirtualDisplay,
+                    onSwitchVirtualDisplayOrientation = {
+                        VirtualDisplayController.switchManualOrientation(serviceContext)
+                    },
                     onTapVirtualCanvas = { nx, ny, longPress ->
                         if (!VirtualDisplayController.isManualEcoMode()) {
                             VirtualDisplayController.dispatchUserTapOnCanvas(nx, ny, longPress)

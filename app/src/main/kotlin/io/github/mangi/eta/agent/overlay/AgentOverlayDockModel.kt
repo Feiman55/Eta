@@ -64,6 +64,7 @@ internal data class OverlayCardMetrics(
     val sideMarginPx: Float,
     val verticalSafePaddingPx: Float,
     val shadowPadPx: Int,
+    val density: Float = 3f,
 ) {
     companion object {
         fun fromDensity(density: Float): OverlayCardMetrics {
@@ -81,6 +82,7 @@ internal data class OverlayCardMetrics(
                 sideMarginPx = px(8f),
                 verticalSafePaddingPx = px(16f),
                 shadowPadPx = px(12f).roundToInt().coerceAtLeast(4),
+                density = density,
             )
         }
     }
@@ -134,6 +136,12 @@ internal data class OverlayCoverAlphas(
 )
 
 internal object AgentOverlayDockGeometry {
+    /** [Eta-Fork] 横屏虚拟屏会话下缩小态改横窗；由浮层快照更新时在主线程同步。 */
+    @Volatile var virtualDisplayLandscape: Boolean = false
+
+    private const val LANDSCAPE_MINI_WIDTH_DP = 90f
+    private const val LANDSCAPE_MINI_HEIGHT_DP = 40f
+
     /** 虚拟屏首次自动归边的默认右上黄金高度比例：避开顶栏 AppBar，同时远离下半屏侧滑返回热区。 */
     const val DEFAULT_SIDE_VERTICAL_FRACTION = 0.12f
 
@@ -146,10 +154,12 @@ internal object AgentOverlayDockGeometry {
         if (virtualDisplayActive) metrics.topMicroLensCapsuleWidthPx else metrics.topCapsuleWidthPx
 
     fun sideMiniSize(metrics: OverlayCardMetrics, virtualDisplayActive: Boolean): Pair<Float, Float> =
-        if (virtualDisplayActive) {
-            metrics.sidePipWidthPx to metrics.sidePipHeightPx
-        } else {
+        if (!virtualDisplayActive) {
             metrics.sideOrbSizePx to metrics.sideOrbSizePx
+        } else if (virtualDisplayLandscape) {
+            LANDSCAPE_MINI_WIDTH_DP * metrics.density to LANDSCAPE_MINI_HEIGHT_DP * metrics.density
+        } else {
+            metrics.sidePipWidthPx to metrics.sidePipHeightPx
         }
 
     /**

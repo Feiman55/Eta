@@ -45,6 +45,8 @@ internal data class VirtualDisplaySnapshot(
     val displayId: Int = Display.DEFAULT_DISPLAY,
     val width: Int = 1080,
     val height: Int = 2400,
+    /** [Eta-Fork] 横屏虚拟屏会话：宽高取主屏横屏 realSize，画面与宏坐标同主屏横屏 1:1。 */
+    val landscape: Boolean = false,
     val appName: String = "",
     val packageName: String = "",
     /** 用户是否已在画廊视窗内开启手动触控接管。 */
@@ -63,7 +65,7 @@ internal data class VirtualDisplaySnapshot(
 ) {
     val aspectRatio: Float
         get() = if (width > 0 && height > 0) {
-            (width.toFloat() / height.toFloat()).coerceIn(0.38f, 0.75f)
+            (width.toFloat() / height.toFloat()).coerceIn(0.38f, 2.6f)
         } else {
             9f / 19.5f
         }

@@ -90,6 +90,8 @@ internal data class Macro(
     val pressMinMs: Long = MacroDefaults.PRESS_MIN_MS,
     /** 连点专用：随机按压时长上限毫秒。 */
     val pressMaxMs: Long = MacroDefaults.PRESS_MAX_MS,
+    /** [Eta-Fork] 录制时的横竖方向，旧数据默认竖屏；回放前用于防呆提示。 */
+    val landscape: Boolean = false,
 )
 
 internal data class MacroDraft(
@@ -97,6 +99,7 @@ internal data class MacroDraft(
     val leadWaitMs: Long = 0L,
     val tailWaitMs: Long = 0L,
     val kind: MacroKind = MacroKind.MACRO,
+    val landscape: Boolean = false,
 )
 
 internal enum class MacroTargetKind {
@@ -282,6 +285,7 @@ internal object MacroStore {
                     kind = kind,
                     pressMinMs = obj.optLong("pressMinMs", MacroDefaults.PRESS_MIN_MS).coerceIn(40L, 200L),
                     pressMaxMs = obj.optLong("pressMaxMs", MacroDefaults.PRESS_MAX_MS).coerceIn(40L, 300L),
+                    landscape = obj.optBoolean("landscape", false),
                 ),
             )
         }
@@ -300,6 +304,7 @@ internal object MacroStore {
             put("pressMinMs", pressMinMs)
             put("pressMaxMs", pressMaxMs)
         }
+        put("landscape", landscape)
         put("steps", JSONArray().apply {
             for (step in steps) put(
                 JSONObject().apply {

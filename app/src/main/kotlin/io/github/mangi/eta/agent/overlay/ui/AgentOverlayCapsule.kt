@@ -128,6 +128,7 @@ internal fun AgentOverlayCapsule(
     onTakeOverVirtualDisplay: () -> Unit = {},
     onResumeVirtualDisplay: () -> Unit = {},
     onFullscreenVirtualDisplay: () -> Unit = {},
+    onSwitchVirtualDisplayOrientation: () -> Unit = {},
     onTapVirtualCanvas: (Float, Float, Boolean) -> Unit = { _, _, _ -> },
     onSwipeVirtualCanvas: (Float, Float, Float, Float, Int) -> Unit = { _, _, _, _, _ -> },
 ) {
@@ -630,6 +631,7 @@ private fun ExpandedStagePanel(
     onTakeOverVirtualDisplay: () -> Unit,
     onResumeVirtualDisplay: () -> Unit,
     onFullscreenVirtualDisplay: () -> Unit,
+    onSwitchVirtualDisplayOrientation: () -> Unit,
     onTapVirtualCanvas: (Float, Float, Boolean) -> Unit,
     onSwipeVirtualCanvas: (Float, Float, Float, Float, Int) -> Unit,
 ) {
@@ -668,6 +670,7 @@ private fun ExpandedStagePanel(
                     onTakeOver = onTakeOverVirtualDisplay,
                     onResumeAuto = onResumeVirtualDisplay,
                     onFullscreen = onFullscreenVirtualDisplay,
+                    onSwitchOrientation = onSwitchVirtualDisplayOrientation,
                     onTapCanvas = onTapVirtualCanvas,
                     onSwipeCanvas = onSwipeVirtualCanvas,
                 )

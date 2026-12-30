@@ -35,6 +35,7 @@ internal object MacroRecorder {
     private var forwarding = false
     @Volatile
     private var recordKind: MacroKind = MacroKind.MACRO
+    private var recordLandscape: Boolean = false
 
     private var appContext: Context? = null
     private var windowManager: WindowManager? = null
@@ -80,6 +81,7 @@ internal object MacroRecorder {
             appContext = context.applicationContext
             windowManager = wm
             recordKind = kind
+            recordLandscape = width > height
             touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
             recorded.clear()
             forwardQueue.clear()
@@ -321,7 +323,9 @@ internal object MacroRecorder {
             forwardQueue.clear()
             MacroStore.setRecordedSteps(0)
             MacroStore.setRecording(false)
-            MacroStore.publishDraft(MacroDraft(steps, leadWaitMs, tail, recordKind))
+            MacroStore.publishDraft(
+                MacroDraft(steps, leadWaitMs, tail, recordKind, landscape = recordLandscape),
+            )
             AndroidAgentLogger.info(
                 "MACRO_RECORD_STOP steps=${steps.size} leadWaitMs=$leadWaitMs tailWaitMs=$tail",
             )

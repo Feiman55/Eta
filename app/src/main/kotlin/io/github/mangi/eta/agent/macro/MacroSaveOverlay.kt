@@ -223,6 +223,7 @@ internal object MacroSaveOverlay {
                         kind = saveKind,
                         pressMinMs = MacroDefaults.PRESS_MIN_MS,
                         pressMaxMs = MacroDefaults.PRESS_MAX_MS,
+                        landscape = draft.landscape,
                     ),
                 )
                 hide()
