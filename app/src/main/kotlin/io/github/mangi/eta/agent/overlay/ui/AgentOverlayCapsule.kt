@@ -592,7 +592,7 @@ private fun CollapsedCapsuleRow(
         OverlayPhaseIndicator(
             phase = state.phase,
             accent = accent,
-            ecoMode = virtualDisplay.manualSession && virtualDisplay.ecoMode,
+            ecoMode = virtualDisplay.manualSession,
         )
         Spacer(Modifier.width(9.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -648,7 +648,7 @@ private fun ExpandedStagePanel(
             OverlayPhaseIndicator(
             phase = state.phase,
             accent = accent,
-            ecoMode = virtualDisplay.manualSession && virtualDisplay.ecoMode,
+            ecoMode = virtualDisplay.manualSession,
         )
             Spacer(Modifier.width(9.dp))
             Column(modifier = Modifier.weight(1f)) {
