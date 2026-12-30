@@ -49,6 +49,9 @@ import org.lsposed.hiddenapibypass.HiddenApiBypass
  */
 internal object VirtualDisplayController {
 
+    /** [Eta-Fork] 节能态每 1.5s 只缓存一帧全尺寸位图，不更新 UI 预览。 */
+    private const val ECO_FRAME_CACHE_INTERVAL_MS = 1_500L
+
     private val lock = Any()
     private val creationLock = Any()
     private val sessionState = VirtualDisplaySessionState()
@@ -66,6 +69,12 @@ internal object VirtualDisplayController {
     private var lastUiFrameAtElapsedMs: Long = 0L
     @Volatile
     private var lastFrameAtElapsedMs: Long = 0L
+    @Volatile
+    private var lastEcoCacheAtElapsedMs: Long = 0L
+    @Volatile
+    private var sessionRootAvailable: () -> Boolean = { RootAccess.isGranted }
+    @Volatile
+    private var sessionAppContext: Context? = null
     private val mutedPackages = linkedSetOf<String>()
 
     fun isBackendAvailable(rootAvailable: Boolean, lsposedAvailable: Boolean): Boolean =
@@ -86,6 +95,71 @@ internal object VirtualDisplayController {
 
     fun currentDisplayId(): Int = synchronized(lock) {
         sessionState.active?.displayId ?: Display.DEFAULT_DISPLAY
+    }
+
+    /** [Eta-Fork] 手动虚拟屏切换节能挂机；自动虚拟屏调用此函数无效。 */
+    fun setEcoMode(enabled: Boolean) {
+        synchronized(lock) {
+            val current = mutableSnapshots.value
+            if (!current.active || !current.manualSession || current.ecoMode == enabled) return
+            mutableSnapshots.value = current.copy(ecoMode = enabled)
+            val pkg = current.packageName
+            if (enabled) {
+                highFrequencyPreview = false
+                lastEcoCacheAtElapsedMs = 0L
+                if (pkg.isNotBlank()) allowPackageAudioFocus(pkg)
+            } else {
+                lastUiFrameAtElapsedMs = 0L
+                highFrequencyPreview = true
+                sessionAppContext?.let { ctx ->
+                    if (pkg.isNotBlank()) mutePackageAudioFocusIfPossible(ctx, pkg, sessionRootAvailable)
+                }
+            }
+        }
+    }
+
+    /** [Eta-Fork] 手动会话是否处于节能挂机态（用于画布手势与宏/连点门控）。 */
+    fun isManualEcoMode(): Boolean = synchronized(lock) {
+        val current = mutableSnapshots.value
+        current.active && current.manualSession && current.ecoMode
+    }
+
+    /** [Eta-Fork] 点「接管」或「全屏」前主动抓一帧当前画面，避免依赖下一帧回调。 */
+    fun refreshLatestFrame() {
+        val reader = synchronized(lock) { displayResources?.reader } ?: return
+        val image = try {
+            reader.acquireLatestImage()
+        } catch (_: Throwable) {
+            null
+        } ?: return
+        try {
+            val bitmap = decodeImageToBitmap(image) ?: return
+            var oldBitmap: Bitmap? = null
+            synchronized(lock) {
+                if (sessionState.active == null || displayResources?.reader !== reader) {
+                    bitmap.recycle()
+                    return
+                }
+                oldBitmap = latestFullBitmap
+                latestFullBitmap = bitmap
+                lastUiFrameAtElapsedMs = SystemClock.elapsedRealtime()
+                val previewBitmap = createUiPreviewBitmap(bitmap)
+                val current = mutableSnapshots.value
+                if (current.active) {
+                    mutableSnapshots.value = current.copy(
+                        frame = previewBitmap.asImageBitmap(),
+                        frameSequence = frameSequenceGenerator.incrementAndGet(),
+                    )
+                }
+            }
+            oldBitmap?.let { old ->
+                if (!old.isRecycled) old.recycle()
+            }
+        } catch (_: Throwable) {
+            // 单帧刷新异常不影响会话
+        } finally {
+            runCatching { image.close() }
+        }
     }
 
     /**
@@ -287,9 +361,13 @@ internal object VirtualDisplayController {
                     appName = appName,
                     packageName = packageName,
                     materializingToMain = false,
+                    manualSession = manual,
+                    ecoMode = false,
                 )
             }
         }
+        sessionRootAvailable = rootAvailable
+        sessionAppContext = appContext
         if (defaultUserControlling) setUserControlling(true)
         return displayId
     }
@@ -366,12 +444,15 @@ internal object VirtualDisplayController {
             }
             mutableSnapshots.value = current.copy(
                 userControlling = false,
+                ecoMode = false,
                 materializingToMain = true,
             )
             highFrequencyPreview = true
             current
         }
 
+        // [Eta-Fork] 节能态画面冻结，移交前主动抓一帧最新画面用于放大贴合动画。
+        refreshLatestFrame()
         val handoffStartedAtMs = SystemClock.elapsedRealtime()
         val appContext = context.applicationContext
         restoreMutedPackages(appContext, rootAvailable)
@@ -621,6 +702,9 @@ internal object VirtualDisplayController {
             latestFullBitmap = null
             lastUiFrameAtElapsedMs = 0L
             lastFrameAtElapsedMs = 0L
+            lastEcoCacheAtElapsedMs = 0L
+            sessionRootAvailable = { RootAccess.isGranted }
+            sessionAppContext = null
             detached to traceLine
         }
         AndroidAgentLogger.info(trace)
@@ -639,6 +723,30 @@ internal object VirtualDisplayController {
         try {
             val now = SystemClock.elapsedRealtime()
             lastFrameAtElapsedMs = now
+            val current = mutableSnapshots.value
+            if (current.active && current.manualSession && current.ecoMode) {
+                // [Eta-Fork] 节能挂机：持续消费 ImageReader 避免阻塞 SurfaceFlinger，
+                // 只每 1.5s 缓存一帧全尺寸位图，绝不更新 UI 预览与 frameSequence。
+                val shouldCache = now - lastEcoCacheAtElapsedMs >= ECO_FRAME_CACHE_INTERVAL_MS ||
+                    latestFullBitmap == null
+                if (shouldCache) {
+                    val bitmap = decodeImageToBitmap(image) ?: return
+                    var oldBitmap: Bitmap? = null
+                    synchronized(lock) {
+                        if (sessionState.active == null || displayResources?.reader !== reader) {
+                            bitmap.recycle()
+                            return
+                        }
+                        lastEcoCacheAtElapsedMs = now
+                        oldBitmap = latestFullBitmap
+                        latestFullBitmap = bitmap
+                    }
+                    oldBitmap?.let { old ->
+                        if (!old.isRecycled) old.recycle()
+                    }
+                }
+                return
+            }
             val minIntervalMs = if (highFrequencyPreview) 30L else 160L
             val shouldUpdateUi = now - lastUiFrameAtElapsedMs >= minIntervalMs || latestFullBitmap == null
 
@@ -896,6 +1004,26 @@ internal object VirtualDisplayController {
                 )
             } catch (_: Throwable) {
                 // 忽略部分 ROM appops 差异
+            } finally {
+                exec.close()
+            }
+        }
+    }
+
+    /** [Eta-Fork] 节能挂机放行目标应用音频焦点，保证视频/游戏声音正常输出。 */
+    private fun allowPackageAudioFocus(packageName: String) {
+        val context = sessionAppContext ?: return
+        val rootAvailable = sessionRootAvailable
+        if (!rootAvailable() || !DeviceToolContract.validPackageName(packageName)) return
+        val userId = DeviceToolContract.appUserId(context)
+        thread(name = "eta-vd-audio-allow", isDaemon = true) {
+            val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
+            try {
+                exec.execute(
+                    "cmd appops set --user $userId ${DeviceToolContract.quote(packageName)} TAKE_AUDIO_FOCUS allow",
+                    timeoutMillis = 3_000L,
+                )
+            } catch (_: Throwable) {
             } finally {
                 exec.close()
             }

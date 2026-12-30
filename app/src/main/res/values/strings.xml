@@ -1938,4 +1938,5 @@
   <string name="rapid_jitter_short_label">Jitter</string>
   <string name="rapid_step_retake">Retake</string>
   <string name="rapid_add_step">+ Add step</string>
+    <string name="macro_play_eco_hint">Tap Take over on the canvas first</string>
 </resources>

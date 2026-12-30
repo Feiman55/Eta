@@ -164,7 +164,13 @@ internal fun VirtualDisplayStageSection(
     modifier: Modifier = Modifier,
 ) {
     val frameShape = RoundedCornerShape(StageCanvasCorner)
-    val borderColor = if (snapshot.userControlling || isPaused) {
+    // [Eta-Fork] 手动会话按 ecoMode 控制「继续 / 接管」；自动会话保持原逻辑。
+    val inTakeoverUi = if (snapshot.manualSession) {
+        !snapshot.ecoMode
+    } else {
+        snapshot.userControlling || isPaused
+    }
+    val borderColor = if (inTakeoverUi) {
         accent.copy(alpha = 0.42f)
     } else {
         MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f)
@@ -209,7 +215,7 @@ internal fun VirtualDisplayStageSection(
 
                         val w = size.width.toFloat().coerceAtLeast(1f)
                         val h = size.height.toFloat().coerceAtLeast(1f)
-                        if (!snapshot.userControlling && !isPaused) {
+                        if (!snapshot.manualSession && !snapshot.userControlling && !isPaused) {
                             onTakeOver()
                         }
                         val elapsed = (SystemClock.uptimeMillis() - downAt).toInt()
@@ -268,7 +274,7 @@ internal fun VirtualDisplayStageSection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val modeLabel = stringResource(
-                if (snapshot.userControlling || isPaused) {
+                if (inTakeoverUi) {
                     R.string.overlay_virtual_canvas_takeover
                 } else {
                     R.string.overlay_virtual_canvas_auto
@@ -291,16 +297,16 @@ internal fun VirtualDisplayStageSection(
             Spacer(Modifier.width(8.dp))
             StagePillButton(
                 label = stringResource(
-                    if (snapshot.userControlling || isPaused) {
+                    if (inTakeoverUi) {
                         R.string.overlay_virtual_continue
                     } else {
                         R.string.overlay_virtual_takeover
                     },
                 ),
-                highlighted = snapshot.userControlling || isPaused,
+                highlighted = inTakeoverUi,
                 accent = accent,
                 onClick = {
-                    if (snapshot.userControlling || isPaused) onResumeAuto() else onTakeOver()
+                    if (inTakeoverUi) onResumeAuto() else onTakeOver()
                 },
             )
             Spacer(Modifier.width(6.dp))

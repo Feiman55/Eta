@@ -1915,4 +1915,5 @@
   <string name="rapid_jitter_short_label">抖动</string>
   <string name="rapid_step_retake">重取</string>
   <string name="rapid_add_step">+ 添加一步</string>
+    <string name="macro_play_eco_hint">请先点画布上的「接管」</string>
 </resources>

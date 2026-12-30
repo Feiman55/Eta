@@ -312,6 +312,10 @@ internal object MacroReplayFab {
             Toast.makeText(context, R.string.macro_play_virtual_hint, Toast.LENGTH_SHORT).show()
             return
         }
+        if (VirtualDisplayController.isManualEcoMode()) {
+            Toast.makeText(context, R.string.macro_play_eco_hint, Toast.LENGTH_SHORT).show()
+            return
+        }
         playTarget(context, MacroTargetKind.VIRTUAL, "LONG_PRESS_VIRTUAL")
     }
 

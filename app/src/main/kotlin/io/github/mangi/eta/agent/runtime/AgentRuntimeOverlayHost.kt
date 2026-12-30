@@ -350,18 +350,32 @@ internal class AgentRuntimeOverlayHost(
                     onSupplement = { onSupplement(controlRunId, it) },
                     virtualDisplay = virtualDisplayState.value,
                     onTakeOverVirtualDisplay = {
-                        VirtualDisplayController.setUserControlling(true)
-                        onPause(controlRunId)
+                        if (virtualDisplayState.value.manualSession) {
+                            // [Eta-Fork] 手动会话「接管」= 退出节能挂机并抓最新帧。
+                            VirtualDisplayController.setEcoMode(false)
+                            VirtualDisplayController.setUserControlling(true)
+                            VirtualDisplayController.refreshLatestFrame()
+                        } else {
+                            VirtualDisplayController.setUserControlling(true)
+                            onPause(controlRunId)
+                        }
                     },
                     onResumeVirtualDisplay = {
-                        VirtualDisplayController.setUserControlling(false)
-                        onResume()
+                        if (virtualDisplayState.value.manualSession) {
+                            // [Eta-Fork] 手动会话「继续」= 进入节能挂机。
+                            VirtualDisplayController.setEcoMode(true)
+                        } else {
+                            VirtualDisplayController.setUserControlling(false)
+                            onResume()
+                        }
                     },
                     onFullscreenVirtualDisplay = ::requestFullscreenVirtualDisplay,
                     onTapVirtualCanvas = { nx, ny, longPress ->
+                        if (VirtualDisplayController.isManualEcoMode()) return@onTapVirtualCanvas
                         VirtualDisplayController.dispatchUserTapOnCanvas(nx, ny, longPress)
                     },
                     onSwipeVirtualCanvas = { sx, sy, ex, ey, durationMs ->
+                        if (VirtualDisplayController.isManualEcoMode()) return@onSwipeVirtualCanvas
                         VirtualDisplayController.dispatchUserSwipeOnCanvas(sx, sy, ex, ey, durationMs)
                     },
                 )

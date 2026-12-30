@@ -49,6 +49,10 @@ internal data class VirtualDisplaySnapshot(
     val packageName: String = "",
     /** 用户是否已在画廊视窗内开启手动触控接管。 */
     val userControlling: Boolean = false,
+    /** [Eta-Fork] 仅手动「自定义指令集」会话：本会话由用户手动启动到虚拟屏。 */
+    val manualSession: Boolean = false,
+    /** [Eta-Fork] 仅手动会话：节能挂机态，只停 Eta 预览同步，虚拟屏内应用照常运行。 */
+    val ecoMode: Boolean = false,
     /** 是否正在执行从虚拟屏到物理主屏的破壁全屏放大动画。 */
     val materializingToMain: Boolean = false,
     /** 最新采集的画面帧。 */

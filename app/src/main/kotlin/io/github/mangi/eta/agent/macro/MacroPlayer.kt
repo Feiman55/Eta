@@ -89,6 +89,10 @@ internal object MacroPlayer {
                 AndroidAgentLogger.warn("MACRO_PLAY_REJECT reason=VIRTUAL_INACTIVE id=${macro.id}")
                 return MacroPlayResult.FAILED
             }
+            if (VirtualDisplayController.isManualEcoMode()) {
+                AndroidAgentLogger.warn("MACRO_PLAY_REJECT reason=MANUAL_ECO id=${macro.id}")
+                return MacroPlayResult.CANCELLED
+            }
             displayId = snap.displayId
             width = snap.width
             height = snap.height
@@ -241,6 +245,10 @@ internal object MacroPlayer {
             if (!snap.active || snap.width <= 0 || snap.height <= 0) {
                 AndroidAgentLogger.warn("MACRO_PLAY_REJECT reason=VIRTUAL_INACTIVE id=${macro.id}")
                 return MacroPlayResult.FAILED
+            }
+            if (VirtualDisplayController.isManualEcoMode()) {
+                AndroidAgentLogger.warn("MACRO_PLAY_REJECT reason=MANUAL_ECO id=${macro.id}")
+                return MacroPlayResult.CANCELLED
             }
             displayId = snap.displayId
             width = snap.width
