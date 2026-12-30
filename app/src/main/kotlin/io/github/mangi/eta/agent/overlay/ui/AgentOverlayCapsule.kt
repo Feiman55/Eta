@@ -827,32 +827,32 @@ private fun OrientationCapsuleAction(
         ) {
             val radius = CornerRadius(1.8.dp.toPx())
             val stroke = Stroke(width = 1.35.dp.toPx())
-            val horizontalRect = Rect(
-                offset = Offset(0f, 4.5.dp.toPx()),
-                size = Size(10.5.dp.toPx(), 8.dp.toPx()),
-            )
-            val verticalRect = Rect(
-                offset = Offset(12.5.dp.toPx(), 2.5.dp.toPx()),
-                size = Size(4.5.dp.toPx(), 12.dp.toPx()),
-            )
+            val horizontalTopLeft = Offset(0f, 4.5.dp.toPx())
+            val horizontalSize = Size(10.5.dp.toPx(), 8.dp.toPx())
+            val verticalTopLeft = Offset(12.5.dp.toPx(), 2.5.dp.toPx())
+            val verticalSize = Size(4.5.dp.toPx(), 12.dp.toPx())
             drawRoundRect(
-                rect = horizontalRect,
+                topLeft = horizontalTopLeft,
+                size = horizontalSize,
                 cornerRadius = radius,
                 color = tint.copy(alpha = if (landscape) 0.35f else 0f),
             )
             drawRoundRect(
-                rect = horizontalRect,
+                topLeft = horizontalTopLeft,
+                size = horizontalSize,
                 cornerRadius = radius,
                 color = tint.copy(alpha = if (landscape) 1f else 0.45f),
                 style = stroke,
             )
             drawRoundRect(
-                rect = verticalRect,
+                topLeft = verticalTopLeft,
+                size = verticalSize,
                 cornerRadius = radius,
                 color = tint.copy(alpha = if (landscape) 0f else 0.35f),
             )
             drawRoundRect(
-                rect = verticalRect,
+                topLeft = verticalTopLeft,
+                size = verticalSize,
                 cornerRadius = radius,
                 color = tint.copy(alpha = if (landscape) 0.45f else 1f),
                 style = stroke,
