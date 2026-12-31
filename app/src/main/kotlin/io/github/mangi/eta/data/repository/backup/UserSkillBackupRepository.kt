@@ -79,8 +79,7 @@ internal object UserSkillBackupRepository {
                 .filter { it.isFile }
                 .toList()
             for (file in files) {
-                val relative = file.toPath().relativeTo(root.toPath())
-                    .toString().replace(File.separatorChar, '/')
+                val relative = file.relativeTo(root).invariantSeparatorsPath
                 extractedBytes += file.length()
                 if (extractedBytes > MAX_EXTRACTED_BYTES ||
                     payloads.size >= MAX_ENTRIES - skills.size - 1
