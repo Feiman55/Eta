@@ -222,6 +222,18 @@ class WakeWordActivity : Activity() {
         }
         root.addView(crashLogText)
 
+        // [Eta-Fork] 清空按需诊断日志：内存缓冲与磁盘滚动文件一并删除
+        root.addView(TextView(this).apply {
+            text = "清空诊断日志（点按）"
+            textSize = 14f
+            setPadding(0, dp(10), 0, dp(4))
+            setOnClickListener {
+                CrashLogStore.clearDiagnosticLogs(this@WakeWordActivity)
+                crashLogText.text = "（点按复制调试日志）"
+                Toast.makeText(this@WakeWordActivity, "已清空诊断日志", Toast.LENGTH_SHORT).show()
+            }
+        })
+
         setContentView(ScrollView(this).apply { addView(root) })
         // [Eta-Fork] 一次性升级迁移，仅此一处与开监听入口执行，不影响后续用户自定义词
         WakeWordSettings.migrateLegacyIfNeeded(this)

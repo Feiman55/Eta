@@ -208,6 +208,20 @@ internal object CrashLogStore {
         return buildString { appendBreadcrumbs(this, BUNDLE_BREADCRUMBS) }
     }
 
+    /** 清空按需诊断日志：内存缓冲与各进程磁盘滚动文件一并删除。 */
+    fun clearDiagnosticLogs(context: Context) {
+        val ctx = context.applicationContext
+        synchronized(breadcrumbLock) {
+            breadcrumbs.clear()
+            pendingLines.clear()
+            runCatching {
+                File(ctx.filesDir, BREADCRUMB_DIR)
+                    .listFiles { f -> f.isFile && f.name.startsWith("breadcrumbs_") && f.name.endsWith(".txt") }
+                    ?.forEach { it.delete() }
+            }
+        }
+    }
+
     internal fun sanitize(input: String): String {
         var out = input.replace('\r', ' ').replace('\n', ' ')
         out = BEARER_REGEX.replace(out, "Bearer [REDACTED]")
