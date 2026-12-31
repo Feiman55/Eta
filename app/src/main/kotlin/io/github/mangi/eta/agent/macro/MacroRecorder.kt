@@ -248,7 +248,7 @@ internal object MacroRecorder {
                 MacroStore.setRecordedSteps(recorded.size)
                 AndroidAgentLogger.test(
                     "录制第${index + 1}步 手指抬起已记录 ${if (step.type == MacroStepType.TAP) "点击" else "滑动"}" +
-                        " 手指按压=$duration毫秒 坐标=(${downX.roundToInt()},${downY.roundToInt()})",
+                        " 手指按压=${duration}毫秒 坐标=(${downX.roundToInt()},${downY.roundToInt()})",
                 )
                 enqueueForward(step, index)
                 return true
@@ -332,7 +332,7 @@ internal object MacroRecorder {
         val x2 = (step.x2 * (width - 1).coerceAtLeast(1)).roundToInt().toFloat()
         val y2 = (step.y2 * (height - 1).coerceAtLeast(1)).roundToInt().toFloat()
         AndroidAgentLogger.test(
-            "录制第${index + 1}步 开始转发给下层应用（等待画布穿透$WINDOW_TOUCH_OFF_SYNC_MS毫秒后）",
+            "录制第${index + 1}步 开始转发给下层应用（等待画布穿透${WINDOW_TOUCH_OFF_SYNC_MS}毫秒后）",
         )
         thread(name = "eta-macro-forward-$index", isDaemon = true) {
             runCatching {
