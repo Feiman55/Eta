@@ -446,8 +446,22 @@ private fun SpatialVesselPositioner(
                 val miniP = spatialState.miniProgress.coerceIn(0f, 1f)
                 val peekP = spatialState.peekProgress.coerceIn(0f, 1f)
 
+                // [Eta-Fork] 舞台高度限制在屏幕可用高度内：横屏主屏下可用高度变矮时，
+                // 竖屏画布随剩余空间等比收缩，底部「继续 / 接管 / 全屏」按钮始终留在屏内。
+                val stageTopInset = vp.safeTopPx + metrics.topMarginPx
+                val stageBottomInset =
+                    maxOf(vp.safeBottomPx, vp.imeBottomPx) + metrics.verticalSafePaddingPx
+                val stageMaxHeightPx = (vp.heightPx - stageTopInset - stageBottomInset)
+                    .roundToInt()
+                    .coerceAtLeast(1)
                 val stagePlaceable = measurables.firstOrNull { it.layoutId == ID_STAGE }
-                    ?.measure(Constraints.fixedWidth(stageTargetWidthPx.coerceAtLeast(1)))
+                    ?.measure(
+                        Constraints(
+                            minWidth = 0,
+                            maxWidth = stageTargetWidthPx.coerceAtLeast(1),
+                            maxHeight = stageMaxHeightPx,
+                        ),
+                    )
                 measuredStage.size = if (stagePlaceable != null) {
                     Size(stagePlaceable.width.toFloat(), stagePlaceable.height.toFloat())
                 } else {
@@ -662,7 +676,9 @@ private fun ExpandedStagePanel(
         }
 
         Column(
-            modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
         ) {
             if (virtualDisplay.active && !supplementMode) {
                 VirtualDisplayStageSection(
@@ -674,6 +690,8 @@ private fun ExpandedStagePanel(
                     onFullscreen = onFullscreenVirtualDisplay,
                     onTapCanvas = onTapVirtualCanvas,
                     onSwipeCanvas = onSwipeVirtualCanvas,
+                    // [Eta-Fork] 画廊区吃掉剩余高度，供画布在可用高度不足时按比例收缩。
+                    modifier = Modifier.weight(1f, fill = false),
                 )
                 Spacer(Modifier.height(10.dp))
             }

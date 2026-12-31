@@ -230,11 +230,13 @@ internal object AgentOverlayDockGeometry {
         val screenW = viewport.widthPx.toFloat().coerceAtLeast(1f)
         val screenH = viewport.heightPx.toFloat().coerceAtLeast(1f)
         val w = stageWidthPx.coerceAtMost((screenW - metrics.sideMarginPx * 2f).coerceAtLeast(1f))
-        val h = stageHeightPx
         val x = (screenW - w) * 0.5f
 
         val minTop = viewport.safeTopPx + metrics.topMarginPx
         val bottomInset = maxOf(viewport.safeBottomPx, viewport.imeBottomPx) + metrics.verticalSafePaddingPx
+        // [Eta-Fork] 主屏横屏等可用高度较小的场景下把舞台高度一并夹紧，保证底部操作按钮始终留在屏内。
+        val availableHeight = (screenH - minTop - bottomInset).coerceAtLeast(1f)
+        val h = stageHeightPx.coerceAtMost(availableHeight)
         val maxTop = (screenH - bottomInset - h).coerceAtLeast(minTop)
 
         val preferredTop = when (originAnchor) {
