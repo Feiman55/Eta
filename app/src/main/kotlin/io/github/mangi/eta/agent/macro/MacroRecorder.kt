@@ -246,6 +246,10 @@ internal object MacroRecorder {
                 recorded.add(step)
                 lastUpTimeMs = event.eventTime
                 MacroStore.setRecordedSteps(recorded.size)
+                AndroidAgentLogger.test(
+                    "录制第${index + 1}步 手指抬起已记录 ${if (step.type == MacroStepType.TAP) "点击" else "滑动"}" +
+                        " 手指按压=$duration毫秒 坐标=(${downX.roundToInt()},${downY.roundToInt()})",
+                )
                 enqueueForward(step, index)
                 return true
             }
@@ -292,10 +296,15 @@ internal object MacroRecorder {
         val next = if (passthrough) env.lp.flags or flag else env.lp.flags and flag.inv()
         if (next == env.lp.flags) return
         env.lp.flags = next
-        runCatching { env.wm.updateViewLayout(env.view, env.lp) }.onFailure { error ->
+        val ok = runCatching { env.wm.updateViewLayout(env.view, env.lp) }.onFailure { error ->
             val key = if (passthrough) "MACRO_RECORD_FLAGS_OFF_FAILED" else "MACRO_RECORD_FLAGS_ON_FAILED"
             AndroidAgentLogger.warn("$key index=$index type=${error.javaClass.simpleName}")
-        }
+        }.isSuccess
+        AndroidAgentLogger.test(
+            "录制第${index + 1}步 " +
+                (if (passthrough) "画布穿透开启" else "画布恢复可触摸") +
+                (if (ok) "成功" else "失败"),
+        )
     }
 
     /** 逐条消费转发队列：先等窗口穿透生效，再注入；注入回调后再等恢复生效，然后处理下一笔。 */
@@ -322,14 +331,25 @@ internal object MacroRecorder {
         val y = (step.y * (height - 1).coerceAtLeast(1)).roundToInt().toFloat()
         val x2 = (step.x2 * (width - 1).coerceAtLeast(1)).roundToInt().toFloat()
         val y2 = (step.y2 * (height - 1).coerceAtLeast(1)).roundToInt().toFloat()
+        AndroidAgentLogger.test(
+            "录制第${index + 1}步 开始转发给下层应用（等待画布穿透$WINDOW_TOUCH_OFF_SYNC_MS毫秒后）",
+        )
         thread(name = "eta-macro-forward-$index", isDaemon = true) {
             runCatching {
-                if (step.type == MacroStepType.TAP) {
+                val result = if (step.type == MacroStepType.TAP) {
                     env.a11y.gestureTap(x, y, durationMs = 55L)
                 } else {
                     env.a11y.gestureSwipe(x, y, x2, y2, durationMs = step.durationMs.coerceIn(100L, 1_000L))
                 }
+                if (result.ok) {
+                    AndroidAgentLogger.test("录制第${index + 1}步 转发成功：无障碍手势已被系统确认")
+                } else {
+                    AndroidAgentLogger.test(
+                        "录制第${index + 1}步 转发失败：${forwardFailReason(result.code)}（透传无回落）",
+                    )
+                }
             }.onFailure { error ->
+                AndroidAgentLogger.test("录制第${index + 1}步 转发异常：${error.javaClass.simpleName}（透传无回落）")
                 AndroidAgentLogger.warn("MACRO_RECORD_FORWARD_ERROR index=$index type=${error.javaClass.simpleName}")
             }
             mainHandler.post {
@@ -345,6 +365,14 @@ internal object MacroRecorder {
                 }, WINDOW_TOUCH_ON_SYNC_MS)
             }
         }
+    }
+
+    private fun forwardFailReason(code: String): String = when (code) {
+        "GESTURE_NOT_DISPATCHED" -> "系统拒绝手势任务"
+        "SERVICE_RECONNECTED" -> "无障碍连接已失效"
+        "SERVICE_TIMEOUT" -> "无障碍主线程无响应"
+        "ACTION_OUTCOME_UNKNOWN" -> "系统未返回结果（可能已执行）"
+        else -> code.ifBlank { "未知原因" }
     }
 
     fun stop() {

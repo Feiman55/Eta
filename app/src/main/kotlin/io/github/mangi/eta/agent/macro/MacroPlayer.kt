@@ -216,10 +216,10 @@ internal object MacroPlayer {
         val y2 = (step.y2 * maxY + jitterY).roundToInt().coerceIn(0, maxY)
         val duration = step.durationMs.coerceIn(100L, 1_000L)
         val a11y = AgentAccessibilityService.current()
-        val a11yOk = if (a11y != null) {
+        val a11yResult = if (a11y != null) {
             runCatching {
                 if (step.type == MacroStepType.TAP) {
-                    a11y.gestureTap(x.toFloat(), y.toFloat(), durationMs = pressMs, displayId = displayId).ok
+                    a11y.gestureTap(x.toFloat(), y.toFloat(), durationMs = pressMs, displayId = displayId)
                 } else {
                     a11y.gestureSwipe(
                         x.toFloat(),
@@ -228,16 +228,24 @@ internal object MacroPlayer {
                         y2.toFloat(),
                         durationMs = duration,
                         displayId = displayId,
-                    ).ok
+                    )
                 }
             }.onFailure { error ->
                 AndroidAgentLogger.warn(
                     "MACRO_PLAY_STEP_ERROR round=$round index=$index type=${error.javaClass.simpleName}",
                 )
-            }.getOrDefault(false)
-        } else false
-        if (a11yOk) return true
-        if (!RootAccess.isGranted && !ShizukuAccess.isGranted) {
+            }.getOrNull()
+        } else null
+        if (a11yResult?.ok == true) {
+            AndroidAgentLogger.test("滑点回放第${round}轮第${index + 1}步 无障碍成功")
+            return true
+        }
+        val hasFallback = RootAccess.isGranted || ShizukuAccess.isGranted
+        AndroidAgentLogger.test(
+            "滑点回放第${round}轮第${index + 1}步 无障碍失败：${replayFailReason(a11yResult)}" +
+                if (hasFallback) "，改用${fallbackChannelName()}回落" else "，且无 Root/Shizuku 权限",
+        )
+        if (!hasFallback) {
             AndroidAgentLogger.warn(
                 "MACRO_PLAY_FAIL round=$round index=$index step=${step.type} displayId=$displayId reason=NO_CHANNEL",
             )
@@ -265,6 +273,9 @@ internal object MacroPlayer {
                 "MACRO_PLAY_FALLBACK_ERROR round=$round index=$index type=${error.javaClass.simpleName}",
             )
         }.getOrDefault(false)
+        AndroidAgentLogger.test(
+            "滑点回放第${round}轮第${index + 1}步 ${fallbackChannelName()}回落${if (shellOk) "成功" else "失败"}",
+        )
         if (!shellOk) {
             AndroidAgentLogger.warn(
                 "MACRO_PLAY_FALLBACK_FAIL round=$round index=$index displayId=$displayId cmd=$cmd",
@@ -372,10 +383,10 @@ internal object MacroPlayer {
         val y2 = (step.y2 * maxY).roundToInt().coerceIn(0, maxY)
         val duration = step.durationMs.coerceIn(100L, 1_000L)
         val a11y = AgentAccessibilityService.current()
-        val a11yOk = if (a11y != null) {
+        val a11yResult = if (a11y != null) {
             runCatching {
                 if (step.type == MacroStepType.TAP) {
-                    a11y.gestureTap(x.toFloat(), y.toFloat(), durationMs = 55L, displayId = displayId).ok
+                    a11y.gestureTap(x.toFloat(), y.toFloat(), durationMs = 55L, displayId = displayId)
                 } else {
                     a11y.gestureSwipe(
                         x.toFloat(),
@@ -384,16 +395,24 @@ internal object MacroPlayer {
                         y2.toFloat(),
                         durationMs = duration,
                         displayId = displayId,
-                    ).ok
+                    )
                 }
             }.onFailure { error ->
                 AndroidAgentLogger.warn(
                     "MACRO_PLAY_STEP_ERROR round=$round index=$index type=${error.javaClass.simpleName}",
                 )
-            }.getOrDefault(false)
-        } else false
-        if (a11yOk) return true
-        if (!RootAccess.isGranted && !ShizukuAccess.isGranted) {
+            }.getOrNull()
+        } else null
+        if (a11yResult?.ok == true) {
+            AndroidAgentLogger.test("宏回放第${round}轮第${index + 1}步 无障碍成功")
+            return true
+        }
+        val hasFallback = RootAccess.isGranted || ShizukuAccess.isGranted
+        AndroidAgentLogger.test(
+            "宏回放第${round}轮第${index + 1}步 无障碍失败：${replayFailReason(a11yResult)}" +
+                if (hasFallback) "，改用${fallbackChannelName()}回落" else "，且无 Root/Shizuku 权限",
+        )
+        if (!hasFallback) {
             AndroidAgentLogger.warn(
                 "MACRO_PLAY_FAIL round=$round index=$index type=${step.type} " +
                     "displayId=$displayId waitMs=$waitMs reason=NO_CHANNEL",
@@ -422,6 +441,9 @@ internal object MacroPlayer {
                 "MACRO_PLAY_FALLBACK_ERROR round=$round index=$index type=${error.javaClass.simpleName}",
             )
         }.getOrDefault(false)
+        AndroidAgentLogger.test(
+            "宏回放第${round}轮第${index + 1}步 ${fallbackChannelName()}回落${if (shellOk) "成功" else "失败"}",
+        )
         if (!shellOk) {
             AndroidAgentLogger.warn(
                 "MACRO_PLAY_FALLBACK_FAIL round=$round index=$index type=${step.type} " +
@@ -429,5 +451,16 @@ internal object MacroPlayer {
             )
         }
         return shellOk
+    }
+
+    private fun fallbackChannelName(): String = if (RootAccess.isGranted) "Root 通道" else "Shizuku 通道"
+
+    private fun replayFailReason(result: AgentAccessibilityService.NodeActionResult?): String = when (result?.code) {
+        null -> "无障碍服务未连接"
+        "GESTURE_NOT_DISPATCHED" -> "系统拒绝手势任务"
+        "SERVICE_RECONNECTED" -> "无障碍连接已失效"
+        "SERVICE_TIMEOUT" -> "无障碍主线程无响应"
+        "ACTION_OUTCOME_UNKNOWN" -> "系统未返回结果（可能已执行）"
+        else -> result?.code.orEmpty().ifBlank { "未知原因" }
     }
 }
