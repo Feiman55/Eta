@@ -15,6 +15,14 @@
     <string name="overlay_virtual_takeover">Take over</string>
     <string name="overlay_virtual_continue">Continue</string>
     <string name="overlay_virtual_fullscreen">Fullscreen</string>
+    <string name="overlay_virtual_landscape">Landscape</string>
+    <string name="overlay_virtual_portrait">Portrait</string>
+    <string name="overlay_virtual_switch_orientation">Switch orientation</string>
+    <string name="virtual_display_orientation_title">Choose virtual display orientation</string>
+    <string name="virtual_display_orientation_portrait">Portrait</string>
+    <string name="virtual_display_orientation_landscape">Landscape</string>
+    <string name="macro_play_orientation_mismatch">Recorded in a different orientation. Switch back before playback</string>
+    <string name="macro_record_orientation_changed">Screen orientation changed. Recording stopped; please record again</string>
     <string name="overlay_virtual_collapse">Collapse stage</string>
     <string name="overlay_result_open_virtual_app">Open screen</string>
   <string name="permission_local_network_title">Local network</string>

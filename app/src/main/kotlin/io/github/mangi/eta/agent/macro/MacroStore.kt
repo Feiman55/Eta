@@ -42,7 +42,8 @@ internal object MacroDefaults {
     const val MAX_JITTER_RADIUS_PX = 30
     const val RAPID_WAIT_MS = 150L
     const val MIN_RAPID_WAIT_MS = 40L
-    const val MAX_RAPID_WAIT_MS = 5_000L
+    const val MAX_MACRO_WAIT_MS = 60_000L
+    const val MAX_RAPID_WAIT_MS = 60_000L
     const val PRESS_MIN_MS = 40L
     const val PRESS_MAX_MS = 90L
     const val MAX_LOOP = 50
@@ -90,6 +91,8 @@ internal data class Macro(
     val pressMinMs: Long = MacroDefaults.PRESS_MIN_MS,
     /** 连点专用：随机按压时长上限毫秒。 */
     val pressMaxMs: Long = MacroDefaults.PRESS_MAX_MS,
+    /** [Eta-Fork] 录制时的横竖方向，旧数据默认竖屏；回放前用于防呆提示。 */
+    val landscape: Boolean = false,
 )
 
 internal data class MacroDraft(
@@ -97,6 +100,7 @@ internal data class MacroDraft(
     val leadWaitMs: Long = 0L,
     val tailWaitMs: Long = 0L,
     val kind: MacroKind = MacroKind.MACRO,
+    val landscape: Boolean = false,
 )
 
 internal enum class MacroTargetKind {
@@ -181,8 +185,8 @@ internal object MacroStore {
             name = macro.name.trim().take(40).ifBlank { "Macro" },
             repeat = macro.repeat.coerceIn(1, if (normalizedKind == MacroKind.RAPID) MacroDefaults.MAX_LOOP else 50),
             intervalMs = if (normalizedKind == MacroKind.RAPID) 0L else macro.intervalMs.coerceIn(0L, 2_000L),
-            leadWaitMs = if (normalizedKind == MacroKind.RAPID) 0L else macro.leadWaitMs.coerceIn(0L, 10_000L),
-            tailWaitMs = if (normalizedKind == MacroKind.RAPID) 0L else macro.tailWaitMs.coerceIn(0L, 10_000L),
+            leadWaitMs = if (normalizedKind == MacroKind.RAPID) 0L else macro.leadWaitMs.coerceIn(0L, MacroDefaults.MAX_MACRO_WAIT_MS),
+            tailWaitMs = if (normalizedKind == MacroKind.RAPID) 0L else macro.tailWaitMs.coerceIn(0L, MacroDefaults.MAX_MACRO_WAIT_MS),
             pressMinMs = macro.pressMinMs.coerceIn(40L, 200L),
             pressMaxMs = macro.pressMaxMs.coerceIn(macro.pressMinMs.coerceIn(40L, 200L), 300L),
             steps = macro.steps.take(MAX_STEPS).map { step ->
@@ -259,7 +263,7 @@ internal object MacroStore {
                         x2 = s.optDouble("x2", 0.0).toFloat().coerceIn(0f, 1f),
                         y2 = s.optDouble("y2", 0.0).toFloat().coerceIn(0f, 1f),
                         durationMs = s.optLong("durationMs", 0L).coerceIn(0L, 3_000L),
-                        waitBeforeMs = s.optLong("waitBeforeMs", 0L).coerceIn(0L, 10_000L),
+                        waitBeforeMs = s.optLong("waitBeforeMs", 0L).coerceIn(0L, MacroDefaults.MAX_MACRO_WAIT_MS),
                         jitterRadiusPx = s.optInt("jitterRadiusPx", MacroDefaults.JITTER_RADIUS_PX)
                             .coerceIn(0, MacroDefaults.MAX_JITTER_RADIUS_PX),
                         rapidWaitMs = s.optLong("rapidWaitMs", MacroDefaults.RAPID_WAIT_MS)
@@ -277,11 +281,12 @@ internal object MacroStore {
                     repeat = obj.optInt("repeat", 1).coerceIn(1, if (kind == MacroKind.RAPID) MacroDefaults.MAX_LOOP else 50),
                     intervalMs = obj.optLong("intervalMs", 0L).coerceIn(0L, 2_000L),
                     steps = steps,
-                    leadWaitMs = obj.optLong("leadWaitMs", 0L).coerceIn(0L, 10_000L),
-                    tailWaitMs = obj.optLong("tailWaitMs", 0L).coerceIn(0L, 10_000L),
+                    leadWaitMs = obj.optLong("leadWaitMs", 0L).coerceIn(0L, MacroDefaults.MAX_MACRO_WAIT_MS),
+                    tailWaitMs = obj.optLong("tailWaitMs", 0L).coerceIn(0L, MacroDefaults.MAX_MACRO_WAIT_MS),
                     kind = kind,
                     pressMinMs = obj.optLong("pressMinMs", MacroDefaults.PRESS_MIN_MS).coerceIn(40L, 200L),
                     pressMaxMs = obj.optLong("pressMaxMs", MacroDefaults.PRESS_MAX_MS).coerceIn(40L, 300L),
+                    landscape = obj.optBoolean("landscape", false),
                 ),
             )
         }
@@ -300,6 +305,7 @@ internal object MacroStore {
             put("pressMinMs", pressMinMs)
             put("pressMaxMs", pressMaxMs)
         }
+        put("landscape", landscape)
         put("steps", JSONArray().apply {
             for (step in steps) put(
                 JSONObject().apply {

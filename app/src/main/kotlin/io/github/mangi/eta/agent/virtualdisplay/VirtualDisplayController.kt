@@ -1,8 +1,11 @@
 package io.github.mangi.eta.agent.virtualdisplay
 
 import android.app.ActivityOptions
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.ColorSpace
 import android.graphics.PixelFormat
@@ -50,7 +53,57 @@ import org.lsposed.hiddenapibypass.HiddenApiBypass
 internal object VirtualDisplayController {
 
 
+    /** [Eta-Fork] 手动会话方向偏好与自定义指令集共用同一存储文件。 */
+    private const val ORIENTATION_PREFS = "eta_custom_command_sets"
+    private const val ORIENTATION_PREFIX = "vd_orientation_"
+
     private val lock = Any()
+    @Volatile private var orientationSwitchUntilMs = 0L
+    private var lastManualLaunch: ManualLaunch? = null
+
+    private data class ManualLaunch(
+        val packageName: String,
+        val appName: String,
+        val launchIntent: Intent,
+        val rootAvailable: () -> Boolean,
+    )
+
+    fun isSwitchingOrientation(): Boolean =
+        SystemClock.elapsedRealtime() < orientationSwitchUntilMs
+
+    /** 读目标 Activity 在 Manifest 中声明的方向：横/竖返回布尔，UNSPECIFIED 等运行时决定返回 null。 */
+    fun declaredLandscape(context: Context, packageName: String, activityName: String): Boolean? {
+        val info = runCatching {
+            context.applicationContext.packageManager.getActivityInfo(
+                ComponentName(packageName, activityName),
+                PackageManager.ComponentInfoFlags.of(0L),
+            )
+        }.getOrNull() ?: return null
+        return when (info.screenOrientation) {
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+            ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+            ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE -> true
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
+            ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT,
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT,
+            ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT -> false
+            else -> null
+        }
+    }
+
+    fun manualOrientation(context: Context, packageName: String): Boolean? {
+        val value = context.applicationContext
+            .getSharedPreferences(ORIENTATION_PREFS, Context.MODE_PRIVATE)
+            .getString(ORIENTATION_PREFIX + packageName, null) ?: return null
+        return value == "landscape"
+    }
+
+    fun rememberManualOrientation(context: Context, packageName: String, landscape: Boolean) {
+        context.applicationContext.getSharedPreferences(ORIENTATION_PREFS, Context.MODE_PRIVATE)
+            .edit().putString(ORIENTATION_PREFIX + packageName, if (landscape) "landscape" else "portrait")
+            .apply()
+    }
     private val creationLock = Any()
     private val sessionState = VirtualDisplaySessionState()
     private val mutableSnapshots = MutableStateFlow(VirtualDisplaySnapshot.Inactive)
@@ -164,6 +217,7 @@ internal object VirtualDisplayController {
         context: Context,
         rootAvailable: () -> Boolean = { RootAccess.isGranted },
         manual: Boolean = false,
+        landscape: Boolean = false,
     ): Int? {
         val appContext = context.applicationContext
         val manager = appContext.getSystemService(DisplayManager::class.java) ?: return null
@@ -189,7 +243,7 @@ internal object VirtualDisplayController {
             var listener: DisplayManager.DisplayListener? = null
             var accepted = false
             try {
-                val (width, height, densityDpi) = resolvePhysicalDisplayMetrics(appContext)
+                val (width, height, densityDpi) = resolvePhysicalDisplayMetrics(appContext, landscape)
                 frameWorker.start()
                 val frames = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
                 reader = frames
@@ -251,6 +305,7 @@ internal object VirtualDisplayController {
                         displayId = id,
                         width = width,
                         height = height,
+                        landscape = landscape,
                     )
                     accepted = true
                 }
@@ -302,9 +357,10 @@ internal object VirtualDisplayController {
         checkCancellation: () -> Unit = {},
         manual: Boolean = false,
         defaultUserControlling: Boolean = false,
+        landscape: Boolean = false,
     ): Int? {
         checkCancellation()
-        val displayId = ensureVirtualDisplay(context, rootAvailable, manual = manual)
+        val displayId = ensureVirtualDisplay(context, rootAvailable, manual = manual, landscape = landscape)
         if (displayId == null) {
             if (manual) ManualVirtualDisplayGrant.revoke(context)
             return null
@@ -358,13 +414,56 @@ internal object VirtualDisplayController {
                     materializingToMain = false,
                     manualSession = manual,
                     ecoMode = false,
+                    landscape = landscape,
                 )
             }
         }
         sessionRootAvailable = rootAvailable
         sessionAppContext = appContext
+        if (manual) {
+            synchronized(lock) {
+                lastManualLaunch = ManualLaunch(
+                    packageName = packageName,
+                    appName = appName,
+                    launchIntent = launchIntent,
+                    rootAvailable = rootAvailable,
+                )
+            }
+        }
         if (defaultUserControlling) setUserControlling(true)
         return displayId
+    }
+
+    /** [Eta-Fork] 会话内切换方向：释放旧会话后按新方向重建，保留手动应用与音频/节能状态。 */
+    fun switchManualOrientation(
+        context: Context,
+        rootAvailable: () -> Boolean = { RootAccess.isGranted },
+    ): Boolean {
+        val snap = synchronized(lock) { mutableSnapshots.value }
+        if (!snap.active || !snap.manualSession) return false
+        val launch = synchronized(lock) { lastManualLaunch } ?: return false
+        val wasEco = snap.ecoMode
+        val newLandscape = !snap.landscape
+        orientationSwitchUntilMs = SystemClock.elapsedRealtime() + 2_000L
+        try {
+            releaseSession(context.applicationContext, rootAvailable, reason = "orientation_switch")
+            val id = launchAppOnVirtualDisplay(
+                context = context,
+                packageName = launch.packageName,
+                appName = launch.appName,
+                launchIntent = launch.launchIntent,
+                rootAvailable = launch.rootAvailable,
+                manual = true,
+                defaultUserControlling = false,
+                landscape = newLandscape,
+            ) ?: return false
+            setUserControlling(true)
+            if (wasEco) setEcoMode(true)
+            rememberManualOrientation(context, launch.packageName, newLandscape)
+            return id > 0
+        } finally {
+            // 宽限窗口自然过期，避免 collector 晚到把重建误判为会话结束。
+        }
     }
 
     /**
@@ -1035,7 +1134,10 @@ internal object VirtualDisplayController {
         }
     }
 
-    private fun resolvePhysicalDisplayMetrics(context: Context): Triple<Int, Int, Int> {
+    private fun resolvePhysicalDisplayMetrics(
+        context: Context,
+        landscape: Boolean = false,
+    ): Triple<Int, Int, Int> {
         val dm = context.resources.displayMetrics
         var width = dm.widthPixels.coerceAtLeast(720)
         var height = dm.heightPixels.coerceAtLeast(1280)
@@ -1049,6 +1151,12 @@ internal object VirtualDisplayController {
                 width = point.x
                 height = point.y
             }
+        }
+        if (landscape) {
+            val longSide = maxOf(width, height)
+            val shortSide = minOf(width, height)
+            width = longSide
+            height = shortSide
         }
         return Triple(width, height, density)
     }

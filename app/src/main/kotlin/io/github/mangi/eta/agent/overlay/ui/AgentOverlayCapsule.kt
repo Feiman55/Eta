@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -128,6 +129,7 @@ internal fun AgentOverlayCapsule(
     onTakeOverVirtualDisplay: () -> Unit = {},
     onResumeVirtualDisplay: () -> Unit = {},
     onFullscreenVirtualDisplay: () -> Unit = {},
+    onSwitchVirtualDisplayOrientation: () -> Unit = {},
     onTapVirtualCanvas: (Float, Float, Boolean) -> Unit = { _, _, _ -> },
     onSwipeVirtualCanvas: (Float, Float, Float, Float, Int) -> Unit = { _, _, _, _, _ -> },
 ) {
@@ -390,6 +392,7 @@ internal fun AgentOverlayCapsule(
                         onTakeOverVirtualDisplay = onTakeOverVirtualDisplay,
                         onResumeVirtualDisplay = onResumeVirtualDisplay,
                         onFullscreenVirtualDisplay = onFullscreenVirtualDisplay,
+                        onSwitchVirtualDisplayOrientation = onSwitchVirtualDisplayOrientation,
                         onTapVirtualCanvas = onTapVirtualCanvas,
                         onSwipeVirtualCanvas = onSwipeVirtualCanvas,
                     )
@@ -630,6 +633,7 @@ private fun ExpandedStagePanel(
     onTakeOverVirtualDisplay: () -> Unit,
     onResumeVirtualDisplay: () -> Unit,
     onFullscreenVirtualDisplay: () -> Unit,
+    onSwitchVirtualDisplayOrientation: () -> Unit,
     onTapVirtualCanvas: (Float, Float, Boolean) -> Unit,
     onSwipeVirtualCanvas: (Float, Float, Float, Float, Int) -> Unit,
 ) {
@@ -693,7 +697,12 @@ private fun ExpandedStagePanel(
                         tint = MiuixTheme.colorScheme.onSurface,
                         onClick = onEnterSupplement,
                     )
-                    if (state.phase == AgentOverlayPhase.RUNNING) {
+                    if (virtualDisplay.manualSession) {
+                        OrientationCapsuleAction(
+                            landscape = virtualDisplay.landscape,
+                            onClick = onSwitchVirtualDisplayOrientation,
+                        )
+                    } else if (state.phase == AgentOverlayPhase.RUNNING) {
                         CapsuleAction(
                             icon = MiuixIcons.Symbol.Pause,
                             label = stringResource(R.string.overlay_pause),
@@ -794,6 +803,61 @@ private fun CapsuleAction(icon: VariableSymbol, label: String, tint: Color, onCl
             modifier = Modifier.size(17.dp),
             tint = tint,
         )
+    }
+}
+
+@Composable
+private fun OrientationCapsuleAction(
+    landscape: Boolean,
+    onClick: () -> Unit,
+) {
+    val tint = MiuixTheme.colorScheme.primary
+    val description = stringResource(R.string.overlay_virtual_switch_orientation)
+    IconButton(
+        onClick = onClick,
+        backgroundColor = MiuixTheme.colorScheme.surfaceContainerHigh,
+        minWidth = 39.dp,
+        minHeight = 34.dp,
+        cornerRadius = 17.dp,
+    ) {
+        Canvas(
+            modifier = Modifier
+                .size(17.dp)
+                .semantics { contentDescription = description },
+        ) {
+            val radius = CornerRadius(1.8.dp.toPx())
+            val stroke = Stroke(width = 1.35.dp.toPx())
+            val horizontalTopLeft = Offset(0f, 4.5.dp.toPx())
+            val horizontalSize = Size(10.5.dp.toPx(), 8.dp.toPx())
+            val verticalTopLeft = Offset(12.5.dp.toPx(), 2.5.dp.toPx())
+            val verticalSize = Size(4.5.dp.toPx(), 12.dp.toPx())
+            drawRoundRect(
+                topLeft = horizontalTopLeft,
+                size = horizontalSize,
+                cornerRadius = radius,
+                color = tint.copy(alpha = if (landscape) 0.35f else 0f),
+            )
+            drawRoundRect(
+                topLeft = horizontalTopLeft,
+                size = horizontalSize,
+                cornerRadius = radius,
+                color = tint.copy(alpha = if (landscape) 1f else 0.45f),
+                style = stroke,
+            )
+            drawRoundRect(
+                topLeft = verticalTopLeft,
+                size = verticalSize,
+                cornerRadius = radius,
+                color = tint.copy(alpha = if (landscape) 0f else 0.35f),
+            )
+            drawRoundRect(
+                topLeft = verticalTopLeft,
+                size = verticalSize,
+                cornerRadius = radius,
+                color = tint.copy(alpha = if (landscape) 0.45f else 1f),
+                style = stroke,
+            )
+        }
     }
 }
 

@@ -1,7 +1,9 @@
 package io.github.mangi.eta.agent.macro
 
 import android.annotation.SuppressLint
+import android.content.ComponentCallbacks
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.os.Handler
 import android.os.Looper
@@ -12,6 +14,8 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.Toast
+import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.core.AndroidAgentLogger
 import kotlin.concurrent.thread
@@ -24,8 +28,8 @@ import kotlin.math.roundToInt
  * 全程不引用 RootAccess / ShizukuAccess；「录制即回放」保证下层按钮照常生效。
  */
 internal object MacroRecorder {
-    private const val WINDOW_TOUCH_OFF_SYNC_MS = 36L
-    private const val WINDOW_TOUCH_ON_SYNC_MS = 24L
+    private const val WINDOW_TOUCH_OFF_SYNC_MS = 60L
+    private const val WINDOW_TOUCH_ON_SYNC_MS = 36L
     private val mainHandler = Handler(Looper.getMainLooper())
     private val lock = Any()
 
@@ -35,6 +39,11 @@ internal object MacroRecorder {
     private var forwarding = false
     @Volatile
     private var recordKind: MacroKind = MacroKind.MACRO
+    private var recordLandscape: Boolean = false
+    private var recordConfigOrientation: Int = Configuration.ORIENTATION_UNDEFINED
+    private var orientationCallbacks: ComponentCallbacks? = null
+    private var downWidth: Int = 0
+    private var downHeight: Int = 0
 
     private var appContext: Context? = null
     private var windowManager: WindowManager? = null
@@ -80,6 +89,8 @@ internal object MacroRecorder {
             appContext = context.applicationContext
             windowManager = wm
             recordKind = kind
+            recordLandscape = width > height
+            recordConfigOrientation = context.applicationContext.resources.configuration.orientation
             touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
             recorded.clear()
             forwardQueue.clear()
@@ -104,7 +115,7 @@ internal object MacroRecorder {
             )
 
             touchLayer.setOnTouchListener { _, event ->
-                handleTouch(event, width, height)
+                handleTouch(event)
             }
 
             val lp = WindowManager.LayoutParams(
@@ -127,6 +138,16 @@ internal object MacroRecorder {
             rootView = container
             layoutParams = lp
             active = true
+            val orientationCb = object : ComponentCallbacks {
+                override fun onConfigurationChanged(newConfig: Configuration) {
+                    if (!active || newConfig.orientation == recordConfigOrientation) return
+                    recordConfigOrientation = newConfig.orientation
+                    onOrientationChanged()
+                }
+                override fun onLowMemory() = Unit
+            }
+            orientationCallbacks = orientationCb
+            context.applicationContext.registerComponentCallbacks(orientationCb)
             MacroStore.setRecordedSteps(0)
             MacroStore.setRecording(true)
             AndroidAgentLogger.info(
@@ -137,7 +158,27 @@ internal object MacroRecorder {
         }
     }
 
-    private fun handleTouch(event: MotionEvent, width: Int, height: Int): Boolean {
+    /** 采集窗自身尺寸优先，杜绝横屏下 Display 指标滞后造成的坐标截断。 */
+    private fun captureBounds(): Pair<Int, Int> {
+        val view = rootView
+        if (view != null && view.width > 0 && view.height > 0) {
+            return view.width to view.height
+        }
+        val ctx = appContext ?: return 0 to 0
+        return MacroOverlaySupport.mainDisplaySize(ctx)
+    }
+
+    /** 录制中方向变化：立即停止并丢弃草稿，避免录出横竖混坐标的废宏。 */
+    private fun onOrientationChanged() {
+        val ctx = appContext ?: return
+        stop()
+        MacroStore.consumeDraft()
+        mainHandler.post {
+            Toast.makeText(ctx, R.string.macro_record_orientation_changed, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun handleTouch(event: MotionEvent): Boolean {
         if (!active) return false
         // 无障碍注入的事件回声，不录入新步骤。
         if (event.flags and MacroOverlaySupport.FLAG_IS_ACCESSIBILITY_EVENT != 0) {
@@ -149,14 +190,20 @@ internal object MacroRecorder {
                     ignoreGesture = true
                     return true
                 }
+                val (cw, ch) = captureBounds()
+                if (cw > 0 && ch > 0) {
+                    downWidth = cw
+                    downHeight = ch
+                    recordLandscape = cw > ch
+                }
                 activePointerId = event.getPointerId(0)
                 downX = event.getRawX(0)
                 downY = event.getRawY(0)
                 downTimeMs = event.eventTime
                 pendingWaitMs = if (recorded.isEmpty() || lastUpTimeMs <= 0L) {
-                    (event.eventTime - startTimeMs).coerceIn(0L, 10_000L).also { leadWaitMs = it }
+                    (event.eventTime - startTimeMs).coerceIn(0L, MacroDefaults.MAX_MACRO_WAIT_MS).also { leadWaitMs = it }
                 } else {
-                    (event.eventTime - lastUpTimeMs).coerceIn(0L, 10_000L)
+                    (event.eventTime - lastUpTimeMs).coerceIn(0L, MacroDefaults.MAX_MACRO_WAIT_MS)
                 }
                 ignoreGesture = false
                 return true
@@ -173,6 +220,8 @@ internal object MacroRecorder {
                 }
                 val endX = event.getRawX(idx)
                 val endY = event.getRawY(idx)
+                val width = downWidth.coerceAtLeast(1)
+                val height = downHeight.coerceAtLeast(1)
                 val distance = hypot(endX - downX, endY - downY)
                 val duration = (event.eventTime - downTimeMs).coerceIn(1L, 3_000L)
                 val step = if (distance < touchSlopPx) {
@@ -266,7 +315,9 @@ internal object MacroRecorder {
             return
         }
         val (step, index) = task
-        val (width, height) = MacroOverlaySupport.mainDisplaySize(env.ctx)
+        val (capturedW, capturedH) = captureBounds()
+        val width = capturedW.coerceAtLeast(1)
+        val height = capturedH.coerceAtLeast(1)
         val x = (step.x * (width - 1).coerceAtLeast(1)).roundToInt().toFloat()
         val y = (step.y * (height - 1).coerceAtLeast(1)).roundToInt().toFloat()
         val x2 = (step.x2 * (width - 1).coerceAtLeast(1)).roundToInt().toFloat()
@@ -302,7 +353,7 @@ internal object MacroRecorder {
             active = false
             val steps = recorded.toList()
             val tail = if (lastUpTimeMs > 0L) {
-                (SystemClock.uptimeMillis() - lastUpTimeMs).coerceIn(0L, 10_000L)
+                (SystemClock.uptimeMillis() - lastUpTimeMs).coerceIn(0L, MacroDefaults.MAX_MACRO_WAIT_MS)
             } else {
                 0L
             }
@@ -313,6 +364,10 @@ internal object MacroRecorder {
                     AndroidAgentLogger.warn("MACRO_RECORD_REMOVE_FAILED type=${error.javaClass.simpleName}")
                 }
             }
+            orientationCallbacks?.let { cb ->
+                appContext?.let { runCatching { it.unregisterComponentCallbacks(cb) } }
+                orientationCallbacks = null
+            }
             rootView = null
             layoutParams = null
             windowManager = null
@@ -321,7 +376,9 @@ internal object MacroRecorder {
             forwardQueue.clear()
             MacroStore.setRecordedSteps(0)
             MacroStore.setRecording(false)
-            MacroStore.publishDraft(MacroDraft(steps, leadWaitMs, tail, recordKind))
+            MacroStore.publishDraft(
+                MacroDraft(steps, leadWaitMs, tail, recordKind, landscape = recordLandscape),
+            )
             AndroidAgentLogger.info(
                 "MACRO_RECORD_STOP steps=${steps.size} leadWaitMs=$leadWaitMs tailWaitMs=$tail",
             )

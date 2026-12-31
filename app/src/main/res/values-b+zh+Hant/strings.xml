@@ -15,6 +15,14 @@
   <string name="overlay_virtual_takeover">接管</string>
   <string name="overlay_virtual_continue">繼續</string>
   <string name="overlay_virtual_fullscreen">全螢幕</string>
+  <string name="overlay_virtual_landscape">橫屏</string>
+  <string name="overlay_virtual_portrait">豎屏</string>
+  <string name="overlay_virtual_switch_orientation">切換橫豎屏</string>
+  <string name="virtual_display_orientation_title">選擇虛擬螢幕方向</string>
+  <string name="virtual_display_orientation_portrait">豎屏（與豎屏主螢幕一致）</string>
+  <string name="virtual_display_orientation_landscape">橫屏（適合橫屏遊戲，與橫屏主螢幕一致）</string>
+  <string name="macro_play_orientation_mismatch">錄製方向與目前方向不一致，請切回錄製時的方向再回放</string>
+  <string name="macro_record_orientation_changed">螢幕方向已變化，錄製已停止，請重新錄製</string>
   <string name="overlay_virtual_collapse">收起畫板</string>
   <string name="overlay_result_open_virtual_app">開啟畫面</string>
   <string name="browser_clear_shared_data">清除所有瀏覽器資料</string>

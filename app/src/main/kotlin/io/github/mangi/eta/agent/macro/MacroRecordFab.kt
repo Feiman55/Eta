@@ -1,7 +1,9 @@
 package io.github.mangi.eta.agent.macro
 
 import android.annotation.SuppressLint
+import android.content.ComponentCallbacks
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -40,6 +42,8 @@ internal object MacroRecordFab {
     private var rootView: FrameLayout? = null
     private var fabView: TextView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
+    private var configCallbacks: ComponentCallbacks? = null
+    private var fabDpPx: Int = 0
     private var saveTheme: MacroSaveTheme? = null
     private var recordKind: MacroKind = MacroKind.MACRO
     private var captureCallback: ((MacroDraft) -> Unit)? = null
@@ -99,9 +103,11 @@ internal object MacroRecordFab {
         fabView = fab
         fab.setOnTouchListener { _, event -> handleTouch(event) }
 
+        val fabPx = dp(FAB_DP)
+        fabDpPx = fabPx
         val lp = WindowManager.LayoutParams(
-            dp(FAB_DP),
-            dp(FAB_DP),
+            fabPx,
+            fabPx,
             MacroOverlaySupport.overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
@@ -123,12 +129,36 @@ internal object MacroRecordFab {
             combine(MacroStore.recording, MacroStore.recordedSteps) { isRecording, steps ->
                 isRecording to steps
             }.collect { (isRecording, steps) ->
+                // 录制被方向变化等外部原因中止时，同步按钮状态避免误弹空保存窗。
+                recording = isRecording
                 render(isRecording, steps)
             }
         }
         render(recording, MacroStore.recordedSteps.value)
+        val cb = object : ComponentCallbacks {
+            override fun onConfigurationChanged(newConfig: Configuration) {
+                repositionOnOrientationChange()
+            }
+            override fun onLowMemory() = Unit
+        }
+        configCallbacks = cb
+        context.applicationContext.registerComponentCallbacks(cb)
         MacroStore.setRecordFabShown(true)
         return true
+    }
+
+    /** [Eta-Fork] 旋转后自动把录制球贴回右侧边缘，避免竖屏坐标停在横屏画面中间。 */
+    private fun repositionOnOrientationChange() {
+        val view = rootView ?: return
+        val lp = layoutParams ?: return
+        val wm = windowManager ?: return
+        val ctx = appContext ?: return
+        val (screenW, screenH) = MacroOverlaySupport.mainDisplaySize(ctx)
+        val density = ctx.resources.displayMetrics.density
+        val margin = (16f * density).roundToInt()
+        lp.x = (screenW - fabDpPx - margin).coerceAtLeast(0)
+        lp.y = lp.y.coerceIn(0, (screenH - fabDpPx - margin).coerceAtLeast(0))
+        runCatching { wm.updateViewLayout(view, lp) }
     }
 
     /** 录制中圆球直接显示已录步数，保留红底，不再显示方块或左上角步数条。 */
@@ -188,8 +218,15 @@ internal object MacroRecordFab {
                     mainHandler.removeCallbacks(longPressRunnable)
                 }
                 if (moved) {
-                    lp.x = downLpX + dx.roundToInt()
-                    lp.y = downLpY + dy.roundToInt()
+                    val ctx = appContext ?: return true
+                    val (screenW, screenH) = MacroOverlaySupport.mainDisplaySize(ctx)
+                    val overhang = fabDpPx / 2
+                    lp.x = (downLpX + dx.roundToInt()).coerceIn(
+                        -overhang, (screenW - lp.width + overhang).coerceAtLeast(0),
+                    )
+                    lp.y = (downLpY + dy.roundToInt()).coerceIn(
+                        -overhang, (screenH - lp.height + overhang).coerceAtLeast(0),
+                    )
                     runCatching { wm.updateViewLayout(view, lp) }
                 }
                 return true
@@ -253,6 +290,10 @@ internal object MacroRecordFab {
         observerJob = null
         captureCallback = null
         recordKind = MacroKind.MACRO
+        configCallbacks?.let { cb ->
+            appContext?.let { runCatching { it.unregisterComponentCallbacks(cb) } }
+            configCallbacks = null
+        }
         val view = rootView ?: return
         val wm = windowManager
         if (wm != null) runCatching { wm.removeView(view) }

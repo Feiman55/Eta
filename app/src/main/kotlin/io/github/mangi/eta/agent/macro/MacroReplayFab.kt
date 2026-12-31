@@ -337,8 +337,12 @@ internal object MacroReplayFab {
         }
         MacroPlayer.play(context, macro, target) { result ->
             // 用户主动点球/按钮停止属于正常取消，不弹「回放失败」；只有真实执行失败才提示。
-            if (result == MacroPlayResult.FAILED) {
-                Toast.makeText(context, R.string.macro_play_failed, Toast.LENGTH_SHORT).show()
+            when (result) {
+                MacroPlayResult.FAILED ->
+                    Toast.makeText(context, R.string.macro_play_failed, Toast.LENGTH_SHORT).show()
+                MacroPlayResult.ORIENTATION_MISMATCH ->
+                    Toast.makeText(context, R.string.macro_play_orientation_mismatch, Toast.LENGTH_SHORT).show()
+                MacroPlayResult.SUCCESS, MacroPlayResult.CANCELLED -> Unit
             }
         }
     }

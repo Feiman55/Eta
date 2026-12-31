@@ -147,7 +147,7 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                                     "MANUAL_VD_STAGE snapshot active=true displayId=${snapshot.displayId}",
                                 )
                                 mainHandler.post { overlayHost.showManualStage() }
-                            } else {
+                            } else if (!VirtualDisplayController.isSwitchingOrientation()) {
                                 AndroidAgentLogger.info("MANUAL_VD_STAGE snapshot active=false")
                                 dismissAndStop()
                             }

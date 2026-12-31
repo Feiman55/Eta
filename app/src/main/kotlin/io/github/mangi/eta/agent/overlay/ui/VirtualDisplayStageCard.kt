@@ -83,10 +83,12 @@ internal fun VirtualDisplayMicroLens(
     val idleBorder = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.14f)
     val activeBorder = accent.copy(alpha = 0.78f)
     val lensShape = RoundedCornerShape(6.dp)
+    val lensWidth = if (snapshot.landscape) 40.dp else 18.dp
+    val lensHeight = if (snapshot.landscape) 18.dp else 32.dp
 
     Box(
         modifier = modifier
-            .size(width = 18.dp, height = 32.dp)
+            .size(width = lensWidth, height = lensHeight)
             .graphicsLayer {
                 val scale = 1f + 0.06f * pulse.value
                 scaleX = scale
@@ -185,8 +187,14 @@ internal fun VirtualDisplayStageSection(
         // ── 画廊留白内衬画布（Concentric 18.dp Corner） ────────────────────
         Box(
             modifier = Modifier
-                .height(StageCanvasHeight)
-                .aspectRatio(snapshot.aspectRatio, matchHeightConstraintsFirst = true)
+                .then(
+                    if (snapshot.landscape) {
+                        Modifier.fillMaxWidth().aspectRatio(snapshot.aspectRatio)
+                    } else {
+                        Modifier.height(StageCanvasHeight)
+                            .aspectRatio(snapshot.aspectRatio, matchHeightConstraintsFirst = true)
+                    }
+                )
                 .clip(frameShape)
                 .background(MiuixTheme.colorScheme.surfaceContainerHigh)
                 .border(width = 0.75.dp, color = borderColor, shape = frameShape)

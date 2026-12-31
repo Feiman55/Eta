@@ -218,6 +218,7 @@ internal fun CustomCommandSetsScreen(
                 kind = draft.kind,
                 pressMinMs = MacroDefaults.PRESS_MIN_MS,
                 pressMaxMs = MacroDefaults.PRESS_MAX_MS,
+                landscape = draft.landscape,
             )
             MacroStore.consumeDraft()
         }
@@ -264,7 +265,7 @@ internal fun CustomCommandSetsScreen(
         }
     }
 
-    val launch: (LaunchableApp) -> Unit = commandLaunch@{ app ->
+    val performLaunch: (LaunchableApp, Boolean) -> Unit = commandLaunch@{ app, landscape ->
         if (launchingPackage != null) return@commandLaunch
         if (!RootAccess.isGranted && !ShizukuAccess.isGranted) return@commandLaunch
         launchingPackage = app.packageName
@@ -282,6 +283,7 @@ internal fun CustomCommandSetsScreen(
                     rootAvailable = { RootAccess.isGranted || ShizukuAccess.isGranted },
                     manual = true,
                     defaultUserControlling = true,
+                    landscape = landscape,
                 )
             }.onFailure { error ->
                 ManualVirtualDisplayGrant.revoke(context)
@@ -327,6 +329,14 @@ internal fun CustomCommandSetsScreen(
                 }
             }
         }
+    }
+    val launch: (LaunchableApp) -> Unit = { app ->
+        val remembered = VirtualDisplayController.manualOrientation(context, app.packageName)
+        val declared = VirtualDisplayController.declaredLandscape(
+            context, app.packageName, app.activityName,
+        )
+        // 用户记忆 > Manifest 声明 > 默认竖屏，不再弹方向选择框。
+        performLaunch(app, remembered ?: (declared ?: false))
     }
 
     ScaffoldPage(
@@ -527,7 +537,7 @@ internal fun CustomCommandSetsScreen(
                         text = stringResource(R.string.custom_command_sets_launch),
                         enabled = launchingPackage == null,
                         colors = ButtonDefaults.textButtonColorsPrimary(),
-                        onClick = { selectedApp?.let { launch(it) } },
+                        onClick = { selectedApp?.let(launch) },
                     )
                 }
             }

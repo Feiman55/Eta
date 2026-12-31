@@ -21,7 +21,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
 
-internal enum class MacroPlayResult { SUCCESS, CANCELLED, FAILED }
+internal enum class MacroPlayResult { SUCCESS, CANCELLED, FAILED, ORIENTATION_MISMATCH }
 
 /**
  * 确定性宏回放，不经过大模型、不耗 token。
@@ -50,6 +50,24 @@ internal object MacroPlayer {
         onFinished: (MacroPlayResult) -> Unit = {},
     ): Boolean {
         MacroOverlaySupport.bind(context)
+        val targetLandscape = when (target) {
+            MacroTargetKind.MAIN -> {
+                val (w, h) = MacroOverlaySupport.mainDisplaySize(context)
+                w > h
+            }
+            MacroTargetKind.VIRTUAL -> {
+                val snap = VirtualDisplayController.snapshots.value
+                if (snap.active) snap.landscape else null
+            }
+        }
+        if (targetLandscape != null && macro.landscape != targetLandscape) {
+            AndroidAgentLogger.warn(
+                "MACRO_PLAY_REJECT reason=ORIENTATION_MISMATCH id=${macro.id} " +
+                    "recorded=${macro.landscape} target=$targetLandscape",
+            )
+            onFinished(MacroPlayResult.ORIENTATION_MISMATCH)
+            return false
+        }
         if (!running.compareAndSet(false, true)) {
             AndroidAgentLogger.warn("MACRO_PLAY_REJECT reason=BUSY id=${macro.id}")
             return false
@@ -290,8 +308,8 @@ internal object MacroPlayer {
         var allOk = true
         var executed = 0
         var completedRounds = 0
-        val leadWait = macro.leadWaitMs.coerceIn(0L, 10_000L)
-        val tailWait = macro.tailWaitMs.coerceIn(0L, 10_000L)
+        val leadWait = macro.leadWaitMs.coerceIn(0L, MacroDefaults.MAX_MACRO_WAIT_MS)
+        val tailWait = macro.tailWaitMs.coerceIn(0L, MacroDefaults.MAX_MACRO_WAIT_MS)
         for (round in 1..repeat) {
             completedRounds = round
             if (leadWait > 0L && !sleepInterruptible(leadWait)) break
@@ -300,7 +318,7 @@ internal object MacroPlayer {
                 val waitMs = if (index == 0 && round == 1) {
                     0L
                 } else {
-                    maxOf(interval, step.waitBeforeMs.coerceIn(0L, 10_000L))
+                    maxOf(interval, step.waitBeforeMs.coerceIn(0L, MacroDefaults.MAX_MACRO_WAIT_MS))
                 }
                 if (waitMs > 0L && !sleepInterruptible(waitMs)) break
                 if (cancelRequested) break
