@@ -20,6 +20,9 @@ import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.core.safeStackTrace
 import io.github.mangi.eta.data.repository.backup.EtaBackupSummary
+import io.github.mangi.eta.data.repository.backup.UserSkillBackupException
+import io.github.mangi.eta.data.repository.backup.UserSkillBackupInspection
+import io.github.mangi.eta.data.repository.backup.UserSkillBackupRepository
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
@@ -48,15 +51,27 @@ internal fun DataBackupScreen(
     var busy by remember { mutableStateOf(false) }
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
     var showImportDialog by remember { mutableStateOf(false) }
+    var pendingSkillImportUri by remember { mutableStateOf<Uri?>(null) }
+    var skillInspection by remember { mutableStateOf<UserSkillBackupInspection?>(null) }
+    var showSkillImportDialog by remember { mutableStateOf(false) }
 
     fun showFailure(throwable: Throwable) {
         if (throwable is CancellationException) throw throwable
-        AndroidAgentLogger.error("Agent backup UI failed: type=${throwable.safeLogType()}\n${throwable.safeStackTrace()}")
-        Toast.makeText(
-            context,
-            throwable.message ?: context.getString(R.string.data_backup_failed),
-            Toast.LENGTH_LONG,
-        ).show()
+        if (throwable !is UserSkillBackupException) {
+            AndroidAgentLogger.error("Agent backup UI failed: type=${throwable.safeLogType()}\n${throwable.safeStackTrace()}")
+        }
+        val message = if (throwable is UserSkillBackupException) {
+            when (throwable.reason) {
+                UserSkillBackupException.Reason.EMPTY -> context.getString(R.string.data_backup_skills_empty)
+                UserSkillBackupException.Reason.TOO_LARGE -> context.getString(R.string.data_backup_skills_too_large)
+                UserSkillBackupException.Reason.INVALID_ARCHIVE -> context.getString(R.string.data_backup_skills_import_invalid)
+                UserSkillBackupException.Reason.CONFLICT -> context.getString(R.string.data_backup_skills_import_conflict)
+                UserSkillBackupException.Reason.FAILED -> context.getString(R.string.data_backup_skills_import_failed)
+            }
+        } else {
+            throwable.message ?: context.getString(R.string.data_backup_failed)
+        }
+        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
     }
 
     val exportLauncher = rememberLauncherForActivityResult(
@@ -135,6 +150,88 @@ internal fun DataBackupScreen(
         }
     }
 
+    fun openSkillStream(uri: Uri): InputStream =
+        context.contentResolver.openInputStream(uri)
+            ?: error(context.getString(R.string.data_backup_file_open_failed))
+
+    val skillExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            busy = true
+            try {
+                val output = context.contentResolver.openOutputStream(uri)
+                    ?: error(context.getString(R.string.data_backup_file_open_failed))
+                val count = output.use { UserSkillBackupRepository.export(context, it) }
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.data_backup_skills_exported, count),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } catch (throwable: Throwable) {
+                showFailure(throwable)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    val skillImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        pendingSkillImportUri = uri
+        scope.launch {
+            busy = true
+            try {
+                skillInspection = UserSkillBackupRepository.inspect(context) { openSkillStream(uri) }
+                showSkillImportDialog = true
+            } catch (throwable: Throwable) {
+                pendingSkillImportUri = null
+                showFailure(throwable)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    val onDismissSkillImport: () -> Unit = {
+        if (!busy) {
+            showSkillImportDialog = false
+            pendingSkillImportUri = null
+            skillInspection = null
+        }
+    }
+    val onConfirmSkillImport: () -> Unit = {
+        val uri = pendingSkillImportUri
+        val inspection = skillInspection
+        if (uri != null && inspection != null) {
+            showSkillImportDialog = false
+            scope.launch {
+                busy = true
+                try {
+                    val count = UserSkillBackupRepository.importSkills(
+                        context = context,
+                        openStream = { openSkillStream(uri) },
+                        inspection = inspection,
+                    )
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.data_backup_skills_imported, count),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                } catch (throwable: Throwable) {
+                    showFailure(throwable)
+                } finally {
+                    pendingSkillImportUri = null
+                    skillInspection = null
+                    busy = false
+                }
+            }
+        }
+    }
+
     ScaffoldPage(
         title = stringResource(R.string.data_backup_title),
         onBack = onBack,
@@ -153,6 +250,25 @@ internal fun DataBackupScreen(
                     confirmEnabled = !busy,
                     onCancel = onDismissImport,
                     onConfirm = onConfirmImport,
+                )
+            }
+            GlassDialog(
+                show = showSkillImportDialog,
+                backdrop = currentGlassOverlayBackdrop(),
+                title = stringResource(R.string.data_backup_skills_import_confirm_title),
+                summary = stringResource(
+                    R.string.data_backup_skills_import_confirm_summary,
+                    skillInspection?.skills?.size ?: 0,
+                ),
+                onDismissRequest = onDismissSkillImport,
+            ) {
+                DialogActions(
+                    confirmText = confirmImportText,
+                    destructive = true,
+                    cancelEnabled = !busy,
+                    confirmEnabled = !busy,
+                    onCancel = onDismissSkillImport,
+                    onConfirm = onConfirmSkillImport,
                 )
             }
         },
@@ -198,8 +314,47 @@ internal fun DataBackupScreen(
                 )
             }
         }
+        item(key = "skill_actions") {
+            SmallTitle(stringResource(R.string.data_backup_skills_title))
+            Card(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 12.dp),
+            ) {
+                ArrowPreference(
+                    title = stringResource(R.string.data_backup_skills_export),
+                    summary = stringResource(R.string.data_backup_skills_export_summary),
+                    enabled = !busy,
+                    endActions = {
+                        if (busy) {
+                            InfiniteProgressIndicator(size = 20.dp)
+                        }
+                    },
+                    onClick = {
+                        skillExportLauncher.launch(defaultSkillBackupFileName())
+                    },
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.data_backup_skills_import),
+                    summary = stringResource(R.string.data_backup_skills_import_summary),
+                    enabled = !busy,
+                    onClick = {
+                        skillImportLauncher.launch(
+                            arrayOf(
+                                "application/zip",
+                                "application/x-zip-compressed",
+                                "application/octet-stream",
+                            ),
+                        )
+                    },
+                )
+            }
+        }
     }
 }
 
 private fun defaultBackupFileName(): String =
     "Eta-backup-${SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())}.eta-backup.json"
+
+private fun defaultSkillBackupFileName(): String =
+    "Eta-skills-${SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())}.zip"
