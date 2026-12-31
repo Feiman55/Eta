@@ -308,8 +308,8 @@ internal object MacroPlayer {
         var allOk = true
         var executed = 0
         var completedRounds = 0
-        val leadWait = macro.leadWaitMs.coerceIn(0L, 10_000L)
-        val tailWait = macro.tailWaitMs.coerceIn(0L, 10_000L)
+        val leadWait = macro.leadWaitMs.coerceIn(0L, MacroDefaults.MAX_MACRO_WAIT_MS)
+        val tailWait = macro.tailWaitMs.coerceIn(0L, MacroDefaults.MAX_MACRO_WAIT_MS)
         for (round in 1..repeat) {
             completedRounds = round
             if (leadWait > 0L && !sleepInterruptible(leadWait)) break
@@ -318,7 +318,7 @@ internal object MacroPlayer {
                 val waitMs = if (index == 0 && round == 1) {
                     0L
                 } else {
-                    maxOf(interval, step.waitBeforeMs.coerceIn(0L, 10_000L))
+                    maxOf(interval, step.waitBeforeMs.coerceIn(0L, MacroDefaults.MAX_MACRO_WAIT_MS))
                 }
                 if (waitMs > 0L && !sleepInterruptible(waitMs)) break
                 if (cancelRequested) break

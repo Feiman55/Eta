@@ -201,9 +201,9 @@ internal object MacroRecorder {
                 downY = event.getRawY(0)
                 downTimeMs = event.eventTime
                 pendingWaitMs = if (recorded.isEmpty() || lastUpTimeMs <= 0L) {
-                    (event.eventTime - startTimeMs).coerceIn(0L, 10_000L).also { leadWaitMs = it }
+                    (event.eventTime - startTimeMs).coerceIn(0L, MacroDefaults.MAX_MACRO_WAIT_MS).also { leadWaitMs = it }
                 } else {
-                    (event.eventTime - lastUpTimeMs).coerceIn(0L, 10_000L)
+                    (event.eventTime - lastUpTimeMs).coerceIn(0L, MacroDefaults.MAX_MACRO_WAIT_MS)
                 }
                 ignoreGesture = false
                 return true
@@ -353,7 +353,7 @@ internal object MacroRecorder {
             active = false
             val steps = recorded.toList()
             val tail = if (lastUpTimeMs > 0L) {
-                (SystemClock.uptimeMillis() - lastUpTimeMs).coerceIn(0L, 10_000L)
+                (SystemClock.uptimeMillis() - lastUpTimeMs).coerceIn(0L, MacroDefaults.MAX_MACRO_WAIT_MS)
             } else {
                 0L
             }
