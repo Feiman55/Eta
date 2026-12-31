@@ -23,7 +23,13 @@ internal data class AppLatestRelease(
  */
 internal object AppUpdateChecker {
 
+    /** 更新源为空时，设置页的检查更新入口保持原样但点击无反应；填入自己的 Release 地址即可恢复。 */
+    fun isConfigured(): Boolean = LATEST_RELEASE_URL.isNotBlank()
+
     fun fetchLatest(): AppLatestRelease {
+        if (!isConfigured()) {
+            throw IOException("Update source is not configured")
+        }
         val request = Request.Builder()
             .url(LATEST_RELEASE_URL)
             .header("Accept", "application/vnd.github+json")
@@ -87,6 +93,7 @@ internal object AppUpdateChecker {
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
 
-    private const val LATEST_RELEASE_URL = "https://api.github.com/repos/Mangi-11/Eta/releases/latest"
+    // 暂时留空：不去检查原作者仓库的 Release，填入自己的 Release 地址即可恢复检查更新。
+    private const val LATEST_RELEASE_URL = ""
     private const val USER_AGENT = "Eta-Update-Checker"
 }

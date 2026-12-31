@@ -140,14 +140,17 @@ private fun SettingsPageContent(
     val appVersionName = BuildConfig.VERSION_NAME
     val appVersionSummary = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
     val openUrl: (String) -> Unit = { url ->
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        // 地址留空时保持入口可点击但无反应；以后填入地址即可恢复跳转。
+        if (url.isNotBlank()) {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }
     }
     var checkingUpdate by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<AppLatestRelease?>(null) }
     var retainedUpdate by remember { mutableStateOf<AppLatestRelease?>(null) }
     if (availableUpdate != null) retainedUpdate = availableUpdate
     val checkForUpdate: () -> Unit = {
-        if (!checkingUpdate) {
+        if (!checkingUpdate && AppUpdateChecker.isConfigured()) {
             checkingUpdate = true
             coroutineScope.launch {
                 val release = runCatching {
@@ -821,12 +824,14 @@ private fun SettingsPageContent(
                 )
                 ArrowPreference(
                     title = stringResource(R.string.ui_about_feedback_title),
-                    onClick = { openUrl("https://github.com/Mangi-11/Eta/issues") },
+                    // 暂时留空：以后填入自己的反馈地址即可恢复跳转。
+                    onClick = { openUrl("") },
                 )
                 ArrowPreference(
                     title = stringResource(R.string.ui_about_github_star_title),
                     summary = stringResource(R.string.ui_about_github_star_hint),
-                    onClick = { openUrl("https://github.com/Mangi-11/Eta") },
+                    // 暂时留空：以后填入自己的项目地址即可恢复跳转。
+                    onClick = { openUrl("") },
                 )
             }
         }
