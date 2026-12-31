@@ -28,8 +28,8 @@ import kotlin.math.roundToInt
  * 全程不引用 RootAccess / ShizukuAccess；「录制即回放」保证下层按钮照常生效。
  */
 internal object MacroRecorder {
-    private const val WINDOW_TOUCH_OFF_SYNC_MS = 36L
-    private const val WINDOW_TOUCH_ON_SYNC_MS = 24L
+    private const val WINDOW_TOUCH_OFF_SYNC_MS = 60L
+    private const val WINDOW_TOUCH_ON_SYNC_MS = 36L
     private val mainHandler = Handler(Looper.getMainLooper())
     private val lock = Any()
 
