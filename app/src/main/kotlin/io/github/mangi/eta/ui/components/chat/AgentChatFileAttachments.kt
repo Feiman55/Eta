@@ -92,7 +92,7 @@ import io.github.mangi.eta.ui.components.rememberSymbolVector
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.Ai
-import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.File
 import top.yukonga.miuix.kmp.icon.symbol.Folder
@@ -513,7 +513,7 @@ internal fun PendingFileReferenceStrip(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
                         contentDescription = stringResource(R.string.ui_remove_file_reference_04bbfc),
                         modifier = Modifier.size(15.dp),
                         tint = MiuixTheme.colorScheme.onSurfaceVariantActions,

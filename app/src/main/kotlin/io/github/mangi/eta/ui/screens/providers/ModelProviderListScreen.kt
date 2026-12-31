@@ -103,7 +103,7 @@ import top.yukonga.miuix.kmp.icon.symbol.ExpandList
 import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
 import top.yukonga.miuix.kmp.icon.symbol.ListView
 import top.yukonga.miuix.kmp.icon.symbol.Ok
-import top.yukonga.miuix.kmp.icon.symbol.Sort1
+import top.yukonga.miuix.kmp.icon.symbol.Sort
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -381,7 +381,7 @@ internal fun ModelProviderListScreen(
         actions = {
             if (showReorderButton) {
                 TopBarActionButton(
-                    icon = if (reordering) MiuixIcons.Symbol.Ok else MiuixIcons.Symbol.Sort1,
+                    icon = if (reordering) MiuixIcons.Symbol.Ok else MiuixIcons.Symbol.Sort,
                     contentDescription = stringResource(
                         if (reordering) R.string.provider_i18n_reorder_done else R.string.provider_i18n_reorder,
                     ),
