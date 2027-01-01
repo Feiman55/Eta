@@ -226,6 +226,13 @@ internal fun AgentOverlayCapsule(
 
     val surfaceBg = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f)
     val borderBase = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.09f)
+    // [Eta-Fork] 手动虚拟屏贴边态：容器底色/描边/阴影随 peekProgress 连续淡出，只留蓝色竖条；
+    // 轻点恢复侧边缩小挂件时随容器变形自然淡入；自动会话贴边外观保持不变。
+    val manualPeekFade = if (virtualDisplay.manualSession) {
+        spatialState.peekProgress.coerceIn(0f, 1f) * (1f - expandProgress.coerceIn(0f, 1f))
+    } else 0f
+    val vesselBg = surfaceBg.copy(alpha = surfaceBg.alpha * (1f - manualPeekFade))
+    val vesselBorder = borderBase.copy(alpha = borderBase.alpha * (1f - manualPeekFade))
 
     Box(modifier = Modifier.fillMaxSize()) {
         // 展开态全屏微暗环境遮罩：点击舞台外任意空白区域平滑飞回停靠点。
@@ -285,13 +292,13 @@ internal fun AgentOverlayCapsule(
                         else -> TransformOrigin(0.5f, 0.5f)
                     }
                     val elevationDp = lerp(10.dp, 3.dp, peek)
-                    shadowElevation = elevationDp.toPx()
+                    shadowElevation = elevationDp.toPx() * (1f - manualPeekFade)
                     ambientShadowColor = accent
                     spotShadowColor = accent
                     shape = vesselShape
                     clip = true
                 }
-                .background(surfaceBg)
+                .background(vesselBg)
                 .drawWithContent {
                     drawContent()
                     val outline = vesselShape.createOutline(size, layoutDirection, this)
@@ -299,7 +306,7 @@ internal fun AgentOverlayCapsule(
                         val path = Path().apply { addRoundRect(outline.roundRect) }
                         drawPath(
                             path = path,
-                            color = borderBase,
+                            color = vesselBorder,
                             style = Stroke(width = 0.75.dp.toPx()),
                         )
                     }
