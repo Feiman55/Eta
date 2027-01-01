@@ -52,6 +52,7 @@ internal class RootVirtualDisplayBridge private constructor(
     val process: Process,
     private val supervisor: ShellProcessSupervisor,
     private val disconnected: AtomicBoolean,
+    val backend: String = "PLAIN",
 ) {
     val isAlive: Boolean
         // Shizuku Process 代理的 isAlive() 在进程存活时抛 "process hasn't exited"，
@@ -101,12 +102,30 @@ internal class RootVirtualDisplayBridge private constructor(
         ): RootVirtualDisplayBridge? {
             // su 可能"文件存在但被拒"——ProcessBuilder 不抛异常，进程立即退出，
             // 因此不能靠异常判断 su 可用性，必须在拿不到 READY 时改用 Shizuku 重试一次。
-            attempt(appContext, surface, width, height, densityDpi, rootAvailable, onDisconnected, forceShizuku = false)
-                ?.let { return it }
+            // 优先 VDM（独立电源组），失败则原样回退普通虚拟屏；两者各自独立拉起桥进程，
+            // 避免特权身份切换互相污染。
+            attempt(
+                appContext, surface, width, height, densityDpi, rootAvailable, onDisconnected,
+                forceShizuku = false, preferVdm = true,
+            )?.let { return it }
+            if (io.github.mangi.eta.agent.device.ShizukuAccess.isGranted) {
+                AndroidAgentLogger.info("Virtual display: retrying VDM via Shizuku")
+                attempt(
+                    appContext, surface, width, height, densityDpi, rootAvailable, onDisconnected,
+                    forceShizuku = true, preferVdm = true,
+                )?.let { return it }
+            }
+            AndroidAgentLogger.info("Virtual display: VDM unavailable, falling back to plain virtual display")
+            attempt(
+                appContext, surface, width, height, densityDpi, rootAvailable, onDisconnected,
+                forceShizuku = false, preferVdm = false,
+            )?.let { return it }
             if (io.github.mangi.eta.agent.device.ShizukuAccess.isGranted) {
                 AndroidAgentLogger.info("Virtual display: retrying via Shizuku (su attempt failed)")
-                attempt(appContext, surface, width, height, densityDpi, rootAvailable, onDisconnected, forceShizuku = true)
-                    ?.let { return it }
+                attempt(
+                    appContext, surface, width, height, densityDpi, rootAvailable, onDisconnected,
+                    forceShizuku = true, preferVdm = false,
+                )?.let { return it }
             }
             return null
         }
@@ -120,6 +139,7 @@ internal class RootVirtualDisplayBridge private constructor(
             rootAvailable: () -> Boolean,
             onDisconnected: (Process) -> Unit,
             forceShizuku: Boolean,
+            preferVdm: Boolean,
         ): RootVirtualDisplayBridge? {
             val token = VirtualDisplaySurfaceRegistry.register(surface)
             val supervisor = ShellProcessSupervisor(rootAvailable = rootAvailable)
@@ -144,6 +164,7 @@ internal class RootVirtualDisplayBridge private constructor(
                 val readyLatch = CountDownLatch(1)
                 val disconnected = AtomicBoolean(false)
                 var resolvedDisplayId: Int? = null
+                var resolvedBackend: String = "PLAIN"
                 var failureResultLine: String? = null
                 val payload = JSONObject()
                     .put("action", "hold_display")
@@ -152,6 +173,7 @@ internal class RootVirtualDisplayBridge private constructor(
                     .put("width", width)
                     .put("height", height)
                     .put("density_dpi", densityDpi)
+                    .put("prefer_vdm", preferVdm)
                     .toString() + "\n"
 
                 thread(name = "eta-vd-bridge-stdout", isDaemon = true) {
@@ -166,6 +188,8 @@ internal class RootVirtualDisplayBridge private constructor(
                                 } else if (line.startsWith(VirtualDisplayCommandMain.RESULT_PREFIX)) {
                                     failureResultLine = line
                                     readyLatch.countDown()
+                                } else if (line.startsWith(VirtualDisplayCommandMain.BACKEND_PREFIX)) {
+                                    resolvedBackend = line.removePrefix(VirtualDisplayCommandMain.BACKEND_PREFIX).trim()
                                 }
                             }
                         }
@@ -204,7 +228,7 @@ internal class RootVirtualDisplayBridge private constructor(
                     return null
                 }
                 accepted = true
-                return RootVirtualDisplayBridge(id, started, supervisor, disconnected)
+                return RootVirtualDisplayBridge(id, started, supervisor, disconnected, resolvedBackend)
             } catch (exception: Exception) {
                 AndroidAgentLogger.warn("Virtual display bridge failed: type=${exception.safeLogType()}")
                 return null
