@@ -76,6 +76,9 @@ internal object VirtualDisplayCommandMain {
     @Volatile
     private var retainedSurface: Surface? = null
 
+    @Volatile
+    private var retainedPowerWakeLock: VirtualDisplayPowerKeeper.WakeLockHandle? = null
+
     @JvmStatic
     @Suppress("DEPRECATION")
     fun main(args: Array<String>) {
@@ -137,8 +140,9 @@ internal object VirtualDisplayCommandMain {
             switchToSystemUidIfPossible()
         }
 
+        val systemContext = resolveSystemContext()
         val virtualDisplay = if (privileged) {
-            createTrustedVirtualDisplay(surface, width, height, densityDpi)
+            createTrustedVirtualDisplay(systemContext, surface, width, height, densityDpi)
         } else {
             createShellVirtualDisplay(surface, width, height, densityDpi)
         }
@@ -192,6 +196,22 @@ internal object VirtualDisplayCommandMain {
             runCatching { applyDisplayImePolicyHide(displayId) }
         }
 
+        // 锁屏下 Keyguard 会下发全局 10 秒息屏上限；仅对当前虚拟屏 PowerGroup 持锁唤醒，不影响物理主屏。
+        val powerManager = runCatching {
+            systemContext?.getSystemService(android.os.PowerManager::class.java)
+        }.getOrNull()
+        val powerService = VirtualDisplayPowerKeeper.resolvePowerService()
+        retainedPowerWakeLock = VirtualDisplayPowerKeeper.acquire(
+            powerManager = powerManager,
+            displayId = displayId,
+            powerService = powerService,
+        )
+        VirtualDisplayPowerKeeper.wakeDisplay(
+            displayId = displayId,
+            powerManager = powerManager,
+            powerService = powerService,
+        )
+
         println("$READY_PREFIX$displayId")
         System.out.flush()
 
@@ -200,7 +220,14 @@ internal object VirtualDisplayCommandMain {
             try {
                 while (true) {
                     val line = reader.readLine() ?: break
-                    if (line.trim() == "release") break
+                    when (line.trim()) {
+                        "release" -> break
+                        "wake" -> VirtualDisplayPowerKeeper.wakeDisplay(
+                            displayId = displayId,
+                            powerManager = powerManager,
+                            powerService = powerService,
+                        )
+                    }
                 }
             } catch (_: Throwable) {
                 // 宿主关闭管道或取消任务
@@ -224,10 +251,13 @@ internal object VirtualDisplayCommandMain {
     }
 
     private fun releaseRetainedDisplay() {
+        val powerLock = retainedPowerWakeLock
         val vd = retainedVirtualDisplay
         val surf = retainedSurface
+        retainedPowerWakeLock = null
         retainedVirtualDisplay = null
         retainedSurface = null
+        runCatching { powerLock?.close() }
         runCatching { vd?.release() }
         runCatching { surf?.release() }
     }
@@ -365,16 +395,21 @@ internal object VirtualDisplayCommandMain {
         }
     }
 
+    private fun resolveSystemContext(): android.content.Context? = runCatching {
+        val activityThreadClass = Class.forName("android.app.ActivityThread")
+        val thread = activityThreadClass.getMethod("systemMain").invoke(null)
+        activityThreadClass.getMethod("getSystemContext").invoke(thread) as? android.content.Context
+    }.getOrNull()
+
     @android.annotation.SuppressLint("WrongConstant")
     private fun createTrustedVirtualDisplay(
+        systemContext: android.content.Context?,
         surface: Surface,
         width: Int,
         height: Int,
         densityDpi: Int,
     ): android.hardware.display.VirtualDisplay? = runCatching {
-        val activityThreadClass = Class.forName("android.app.ActivityThread")
-        val thread = activityThreadClass.getMethod("systemMain").invoke(null)
-        val systemContext = activityThreadClass.getMethod("getSystemContext").invoke(thread) as android.content.Context
+        val ctx = systemContext ?: resolveSystemContext() ?: return@runCatching null
         val config = android.hardware.display.VirtualDisplayConfig.Builder(
             CanvasRoutingPolicy.VIRTUAL_DISPLAY_NAME,
             width,
@@ -394,12 +429,12 @@ internal object VirtualDisplayCommandMain {
         }
         if (createMethod != null) {
             val args = arrayOfNulls<Any?>(createMethod.parameterCount)
-            args[0] = systemContext
+            args[0] = ctx
             args[1] = null // MediaProjection
             args[2] = config
             createMethod.invoke(dmg, *args) as? android.hardware.display.VirtualDisplay
         } else {
-            val dm = systemContext.getSystemService(android.hardware.display.DisplayManager::class.java)
+            val dm = ctx.getSystemService(android.hardware.display.DisplayManager::class.java)
             dm?.createVirtualDisplay(config)
         }
     }.getOrNull()

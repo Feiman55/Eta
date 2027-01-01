@@ -326,7 +326,7 @@ internal object AgentPromptBuilder {
             }
             appendLine("- 列表中查最值、最新或特定条件优先用页面自带筛选/排序控件；点击优先用 tap_element 或 tap_area，输入文本直接用 type_text（中文与长文本直接传入，不经剪贴板）；用户明确要求发送消息时直接完成发送，不追加二次确认。")
             appendLine("- 成功动作返回的 after 已附带新界面与 observation_id；先读 after，screen_changed=false 时更换目标或方式，after 信息足够时直接续用其 observation_id，不要例行调用 observe_screen 或 wait。")
-            appendLine("- 跨应用任务默认在后台虚拟屏静默执行，仅在用户明确要求当面打开时设 display=main；后台到达付款、验证或安全页面时调用 present_to_user 交还用户。阶段完成后调用 release_gui；释放、用户接管或状态失配后先重新观察；无障碍不可用报错时动作未执行，不要改用坐标或 Shell 重放。")
+            appendLine("- 跨应用任务默认在后台虚拟屏静默执行（目标已在主屏前台时留在主屏，避免抽走当前页面），仅在用户明确要求当面打开时设 display=main；后台到达付款、验证或安全页面时调用 present_to_user 交还用户。阶段完成后调用 release_gui；释放、用户接管或状态失配后先重新观察；无障碍不可用报错时动作未执行，不要改用坐标或 Shell 重放。")
             appendLine("</gui>")
         }
 
