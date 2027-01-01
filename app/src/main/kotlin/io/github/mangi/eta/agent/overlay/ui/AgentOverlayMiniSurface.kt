@@ -172,7 +172,7 @@ internal fun VirtualDisplayMiniPip(
                 phase = phase,
                 accent = accent,
                 size = 16.dp,
-                ecoMode = snapshot.manualSession && snapshot.ecoMode,
+                ecoMode = snapshot.manualSession,
             )
         }
 
@@ -270,7 +270,7 @@ internal fun OverlayMiniOrb(
  *
  * 仅占用屏幕边缘约 16.dp 宽度，内置柔和呼吸的纵向光刃；
  * 后台虚拟屏产生触控动作时同步泛起微光脉冲。
- * [Eta-Fork] 手动节能挂机态停止呼吸动画，固定静态亮度以降低常驻合成开销。
+ * [Eta-Fork] 手动虚拟屏会话（节能挂机与贴边缩隐）停止呼吸动画，固定静态亮度以降低常驻合成开销。
  */
 @Composable
 internal fun OverlayEdgePeekBlade(

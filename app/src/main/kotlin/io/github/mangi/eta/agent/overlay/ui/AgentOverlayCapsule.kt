@@ -346,7 +346,8 @@ internal fun AgentOverlayCapsule(
                     edge = spatialState.activeEdge,
                     accent = accent,
                     touchSequence = virtualDisplay.touchEffect?.sequence ?: 0L,
-                    ecoMode = virtualDisplay.manualSession && virtualDisplay.ecoMode,
+                    // [Eta-Fork] 手动会话不论节能态还是贴边缩隐态都固定静态亮度，省去常驻呼吸动画
+                    ecoMode = virtualDisplay.manualSession,
                 )
             },
             stageContent = if (showStageContent) {
