@@ -319,7 +319,12 @@ internal fun VirtualDisplayStageSection(
             StagePillButton(
                 label = stringResource(
                     if (inTakeoverUi) {
-                        R.string.overlay_virtual_continue
+                        // [Eta-Fork] 「节能」仅用于手动虚拟屏；自动虚拟屏保持上游「继续」。
+                        if (snapshot.manualSession) {
+                            R.string.overlay_virtual_continue_manual
+                        } else {
+                            R.string.overlay_virtual_continue
+                        }
                     } else {
                         R.string.overlay_virtual_takeover
                     },
