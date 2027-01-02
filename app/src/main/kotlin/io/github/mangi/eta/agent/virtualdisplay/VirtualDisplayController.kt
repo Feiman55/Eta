@@ -146,6 +146,18 @@ internal object VirtualDisplayController {
         Thread(runnable, "eta-vd-audio-ops").apply { isDaemon = true }
     }
 
+    /** [Eta-Fork] 静音链路门禁：真 root 或已授权 Shizuku（特权 shell）均可执行 appops。 */
+    private fun canUseAudioOps(rootAvailable: () -> Boolean): Boolean =
+        rootAvailable() || ShizukuAccess.isGranted
+
+    /**
+     * [Eta-Fork] 静音链路执行器按「真 root」判断身份。
+     * 手动建屏入口传入的 rootAvailable 语义是「root 或 Shizuku」，若直接转给执行器，
+     * 无 root 有 Shizuku 时会被误判为真 root 而走 su，导致 appops 静音静默失败。
+     */
+    private fun audioOpCommandExecutor(): BoundedRootCommandExecutor =
+        BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = { RootAccess.isGranted })
+
     private data class AudioOpOverride(
         val originalPlayAudio: String,
         val originalTakeFocus: String,
@@ -221,11 +233,11 @@ internal object VirtualDisplayController {
         Prefs.setManualVirtualDisplayAudioMuted(enabled)
         val appContext = sessionAppContext
         val rootAvailable = sessionRootAvailable
-        if (appContext == null || !rootAvailable()) return
+        if (appContext == null || !canUseAudioOps(rootAvailable)) return
         val eco = synchronized(lock) { mutableSnapshots.value.ecoMode }
         val userId = DeviceToolContract.appUserId(appContext)
         audioOpsExecutor.execute {
-            val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
+            val exec = audioOpCommandExecutor()
             try {
                 for (pkg in packages) {
                     synchronized(lock) {
@@ -1200,10 +1212,10 @@ internal object VirtualDisplayController {
         awaitApplied: Boolean = false,
     ) {
         val valid = DeviceToolContract.validPackageName(packageName)
-        val rootOk = rootAvailable()
-        if (!rootOk || !valid) return
+        if (!valid) return
         if (!sessionManual) {
             // [Eta-Fork] 自动虚拟屏完全沿用上游焦点防护，不纳入静音/账本/名单机制。
+            if (!rootAvailable()) return
             val added = synchronized(lock) { mutedPackages.add(packageName) }
             if (!added) return
             val autoUserId = DeviceToolContract.appUserId(context)
@@ -1223,6 +1235,7 @@ internal object VirtualDisplayController {
             }
             return
         }
+        if (!canUseAudioOps(rootAvailable)) return
         synchronized(lock) {
             mutedPackages.add(packageName)
             manualAudioPackages.add(packageName)
@@ -1230,7 +1243,7 @@ internal object VirtualDisplayController {
         val userId = DeviceToolContract.appUserId(context)
         val done = if (awaitApplied) CountDownLatch(1) else null
         audioOpsExecutor.execute {
-            val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
+            val exec = audioOpCommandExecutor()
             try {
                 addTouchedPackage(context, packageName)
                 val ledger = ensureAudioOpLedger(context, exec, userId, packageName)
@@ -1259,11 +1272,11 @@ internal object VirtualDisplayController {
     private fun allowPackageAudioFocus(packageName: String) {
         val context = sessionAppContext ?: return
         val rootAvailable = sessionRootAvailable
-        if (!rootAvailable() || !DeviceToolContract.validPackageName(packageName)) return
+        if (!canUseAudioOps(rootAvailable) || !DeviceToolContract.validPackageName(packageName)) return
         if (synchronized(lock) { mutableSnapshots.value.audioMuted }) return
         val userId = DeviceToolContract.appUserId(context)
         audioOpsExecutor.execute {
-            val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
+            val exec = audioOpCommandExecutor()
             try {
                 synchronized(lock) { manualAudioPackages.add(packageName) }
                 addTouchedPackage(context, packageName)
@@ -1296,7 +1309,7 @@ internal object VirtualDisplayController {
             manual to auto
         }
         val toRestore = (manualPkgs + audioOpLedger.keys + readTouchedPackages(appContext)).distinct()
-        if (!rootAvailable()) return
+        if (!canUseAudioOps(rootAvailable)) return
         if (autoPkgs.isNotEmpty()) {
             val autoUserId = DeviceToolContract.appUserId(appContext)
             thread(name = "eta-vd-audio-restore", isDaemon = true) {
@@ -1319,7 +1332,7 @@ internal object VirtualDisplayController {
         val userId = DeviceToolContract.appUserId(appContext)
         val touched = readTouchedPackages(appContext)
         audioOpsExecutor.execute {
-            val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
+            val exec = audioOpCommandExecutor()
             try {
                 for (pkg in toRestore) {
                     if (!DeviceToolContract.validPackageName(pkg)) continue
@@ -1357,8 +1370,8 @@ internal object VirtualDisplayController {
             val touched = readTouchedPackages(appContext)
             val packages = (persisted.keys + touched).distinct()
             if (packages.isEmpty()) return@execute
-            if (!rootAvailable()) return@execute
-            val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
+            if (!canUseAudioOps(rootAvailable)) return@execute
+            val exec = audioOpCommandExecutor()
             val userId = DeviceToolContract.appUserId(appContext)
             try {
                 for (pkg in packages) {
