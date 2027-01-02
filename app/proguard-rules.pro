@@ -88,6 +88,11 @@
 -keepattributes Signature
 -keepattributes *Annotation*
 
+# libghostty-vt JNI 桥接：保留类名与 native 方法签名，避免 release 混淆或裁剪。
+-keep class io.github.mangi.eta.agent.terminal.GhosttyVtBridge {
+    native <methods>;
+}
+
 -keep class io.github.mangi.eta.agent.context.DmpSqliteQueryMain {
     public static void main(java.lang.String[]);
 }
