@@ -360,7 +360,7 @@ internal class AgentRuntimeOverlayHost(
                     },
                     onResumeVirtualDisplay = {
                         if (virtualDisplayState.value.manualSession) {
-                            // [Eta-Fork] 手动会话「继续」= 进入节能挂机。
+                            // [Eta-Fork] 手动会话「节能」= 进入节能挂机。
                             VirtualDisplayController.setEcoMode(true)
                         } else {
                             VirtualDisplayController.setUserControlling(false)

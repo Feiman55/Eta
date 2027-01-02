@@ -13,7 +13,7 @@
   <string name="overlay_virtual_canvas_auto">后台画布</string>
   <string name="overlay_virtual_canvas_takeover">手动接管中</string>
   <string name="overlay_virtual_takeover">接管</string>
-  <string name="overlay_virtual_continue">继续</string>
+  <string name="overlay_virtual_continue">节能</string>
   <string name="overlay_virtual_fullscreen">全屏</string>
   <string name="overlay_virtual_landscape">横屏</string>
   <string name="overlay_virtual_portrait">竖屏</string>

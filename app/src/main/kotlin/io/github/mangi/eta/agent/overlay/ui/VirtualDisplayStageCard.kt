@@ -167,7 +167,7 @@ internal fun VirtualDisplayStageSection(
     modifier: Modifier = Modifier,
 ) {
     val frameShape = RoundedCornerShape(StageCanvasCorner)
-    // [Eta-Fork] 手动会话按 ecoMode 控制「继续 / 接管」；自动会话保持原逻辑。
+    // [Eta-Fork] 手动会话按 ecoMode 控制「节能 / 接管」；自动会话保持原逻辑。
     val inTakeoverUi = if (snapshot.manualSession) {
         !snapshot.ecoMode
     } else {

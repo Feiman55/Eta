@@ -13,7 +13,7 @@
     <string name="overlay_virtual_canvas_auto">Background canvas</string>
     <string name="overlay_virtual_canvas_takeover">Manual control</string>
     <string name="overlay_virtual_takeover">Take over</string>
-    <string name="overlay_virtual_continue">Continue</string>
+    <string name="overlay_virtual_continue">Eco</string>
     <string name="overlay_virtual_fullscreen">Fullscreen</string>
     <string name="overlay_virtual_landscape">Landscape</string>
     <string name="overlay_virtual_portrait">Portrait</string>
