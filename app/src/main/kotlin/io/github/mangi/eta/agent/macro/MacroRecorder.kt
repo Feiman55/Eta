@@ -61,6 +61,7 @@ internal object MacroRecorder {
     private var leadWaitMs = 0L
     private var activePointerId = -1
     private var ignoreGesture = false
+    private var downOnFab = false
     private var touchSlopPx = 24f
 
     fun isActive(): Boolean = active
@@ -99,6 +100,7 @@ internal object MacroRecorder {
             pendingWaitMs = 0L
             leadWaitMs = 0L
             ignoreGesture = false
+            downOnFab = false
             forwarding = false
 
             val container = FrameLayout(ctx)
@@ -186,10 +188,15 @@ internal object MacroRecorder {
         }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                ignoreGesture = false
                 if (event.pointerCount > 1) {
                     ignoreGesture = true
+                    downOnFab = false
                     return true
                 }
+                // 录制球区域内的手势不录不转发，抬手时直接转交球的停止语义。
+                downOnFab = MacroRecordFab.hitsFab(event.rawX, event.rawY)
+                if (downOnFab) return true
                 val (cw, ch) = captureBounds()
                 if (cw > 0 && ch > 0) {
                     downWidth = cw
@@ -206,6 +213,7 @@ internal object MacroRecorder {
                     (event.eventTime - lastUpTimeMs).coerceIn(0L, MacroDefaults.MAX_MACRO_WAIT_MS)
                 }
                 ignoreGesture = false
+                downOnFab = false
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
@@ -213,6 +221,14 @@ internal object MacroRecorder {
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                if (downOnFab) {
+                    downOnFab = false
+                    ignoreGesture = false
+                    if (MacroRecordFab.hitsFab(event.rawX, event.rawY)) {
+                        MacroRecordFab.onRecorderFabTap()
+                    }
+                    return true
+                }
                 val idx = event.findPointerIndex(activePointerId)
                 if (ignoreGesture || idx < 0 || recorded.size >= MacroStore.MAX_STEPS) {
                     ignoreGesture = false
@@ -251,6 +267,7 @@ internal object MacroRecorder {
             }
             MotionEvent.ACTION_CANCEL -> {
                 ignoreGesture = false
+                downOnFab = false
                 return true
             }
             else -> return true
@@ -334,6 +351,7 @@ internal object MacroRecorder {
             }
             mainHandler.post {
                 setTouchPassthrough(env, passthrough = false, index = index)
+                MacroRecordFab.raise()
                 // 等窗口恢复可触摸生效后，再放开队列处理下一笔。
                 mainHandler.postDelayed({
                     forwarding = false

@@ -60,6 +60,35 @@ internal object MacroRecordFab {
 
     fun isShown(): Boolean = rootView != null
 
+    /** 录制球当前窗口矩形（含少量余量，主屏像素坐标），供全屏采集窗排除球体本身。 */
+    internal fun hitsFab(rawX: Float, rawY: Float): Boolean {
+        val lp = layoutParams ?: return false
+        val view = rootView ?: return false
+        if (view.width <= 0 || view.height <= 0) return false
+        val pad = fabDpPx * 0.15f
+        return rawX >= lp.x - pad && rawX <= lp.x + view.width + pad &&
+            rawY >= lp.y - pad && rawY <= lp.y + view.height + pad
+    }
+
+    /** 采集窗截获到落在球上的手势时，代替球完成点击语义，避免误录或点球无反应。 */
+    internal fun onRecorderFabTap() {
+        if (recording) onFabClick()
+    }
+
+    /** 把球重新提到同类型悬浮窗顶层，避免采集窗恢复触摸后排到球之上。 */
+    internal fun raise() {
+        val view = rootView ?: return
+        val lp = layoutParams ?: return
+        val wm = windowManager ?: return
+        if (dragging) return
+        runCatching {
+            wm.removeView(view)
+            wm.addView(view, lp)
+        }.onFailure { error ->
+            AndroidAgentLogger.warn("MACRO_RECORD_FAB_RAISE_FAILED type=${error.javaClass.simpleName}")
+        }
+    }
+
     fun show(
         context: Context,
         theme: MacroSaveTheme? = null,
@@ -179,17 +208,7 @@ internal object MacroRecordFab {
     fun setRecording(context: Context, value: Boolean) {
         recording = value
         render(value, MacroStore.recordedSteps.value)
-        val view = rootView
-        val lp = layoutParams
-        val wm = windowManager
-        if (view != null && lp != null && wm != null && value) {
-            runCatching {
-                wm.removeView(view)
-                wm.addView(view, lp)
-            }.onFailure { error ->
-                AndroidAgentLogger.warn("MACRO_RECORD_FAB_RAISE_FAILED type=${error.javaClass.simpleName}")
-            }
-        }
+        if (value) raise()
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -263,7 +282,16 @@ internal object MacroRecordFab {
         val context = appContext ?: return
         if (recording) {
             MacroRecorder.stop()
-            val draft = MacroStore.consumeDraft()
+            var draft = MacroStore.consumeDraft()
+            // 兜底：若极端时序下仍把点球录成了末尾一步，剔除后再交给保存流程。
+            val screenSize = appContext?.let { MacroOverlaySupport.mainDisplaySize(it) }
+            val last = draft.steps.lastOrNull()
+            if (last != null && screenSize != null &&
+                hitsFab(last.x * screenSize.first, last.y * screenSize.second)
+            ) {
+                AndroidAgentLogger.info("MACRO_RECORD_DROP_FAB_STEP steps=${draft.steps.size}")
+                draft = draft.copy(steps = draft.steps.dropLast(1))
+            }
             val callback = captureCallback
             val theme = saveTheme
             val kind = recordKind
