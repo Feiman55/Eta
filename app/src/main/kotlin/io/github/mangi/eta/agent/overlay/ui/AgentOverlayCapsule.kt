@@ -678,7 +678,12 @@ private fun ExpandedStagePanel(
         )
             Spacer(Modifier.width(9.dp))
             Column(modifier = Modifier.weight(1f)) {
-                StatusTextHeadline(statusText = statusText)
+                val expandedStatusText = if (virtualDisplay.vdmBackend == "VDM") {
+                    "$statusText VDM"
+                } else {
+                    statusText
+                }
+                StatusTextHeadline(statusText = expandedStatusText)
                 ThoughtLine(thought = state.thought.takeIf { state.phase == AgentOverlayPhase.RUNNING }.orEmpty())
             }
         }

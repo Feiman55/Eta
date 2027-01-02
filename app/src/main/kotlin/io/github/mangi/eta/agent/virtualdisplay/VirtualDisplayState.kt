@@ -55,6 +55,8 @@ internal data class VirtualDisplaySnapshot(
     val manualSession: Boolean = false,
     /** [Eta-Fork] 仅手动会话：节能挂机态，只停 Eta 预览同步，虚拟屏内应用照常运行。 */
     val ecoMode: Boolean = false,
+    /** [Eta-Fork] 仅测试标记：当前虚拟屏建屏后端，VDM（独立电源组）或 PLAIN（普通虚拟屏）。 */
+    val vdmBackend: String = "",
     /** 是否正在执行从虚拟屏到物理主屏的破壁全屏放大动画。 */
     val materializingToMain: Boolean = false,
     /** 最新采集的画面帧。 */

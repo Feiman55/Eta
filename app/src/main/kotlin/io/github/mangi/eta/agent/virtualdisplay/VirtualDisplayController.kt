@@ -329,6 +329,7 @@ internal object VirtualDisplayController {
                         width = width,
                         height = height,
                         landscape = landscape,
+                        vdmBackend = rootBridge?.backend ?: "",
                     )
                     accepted = true
                 }

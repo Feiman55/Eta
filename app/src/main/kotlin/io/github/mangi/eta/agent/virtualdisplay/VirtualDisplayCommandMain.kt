@@ -68,8 +68,8 @@ internal object VirtualDisplaySurfaceRegistry {
 internal object VirtualDisplayCommandMain {
     const val READY_PREFIX = "ETA_VD_READY:"
     const val RESULT_PREFIX = "ETA_VD_RESULT:"
+    const val BACKEND_PREFIX = "ETA_VD_BACKEND:"
 
-    // 静态强引用持有 VirtualDisplay 与 Surface，防止 ART 局部栈帧优化在等待期间提前触发 GC finalize 销毁虚拟屏。
     @Volatile
     private var retainedVirtualDisplay: android.hardware.display.VirtualDisplay? = null
 
@@ -78,6 +78,9 @@ internal object VirtualDisplayCommandMain {
 
     @Volatile
     private var retainedPowerWakeLock: VirtualDisplayPowerKeeper.WakeLockHandle? = null
+
+    @Volatile
+    private var retainedVirtualDevice: VirtualDeviceSession? = null
 
     @JvmStatic
     @Suppress("DEPRECATION")
@@ -133,15 +136,53 @@ internal object VirtualDisplayCommandMain {
 
         // 是否特权进程（root/system）。root 会切到 system uid 走原来的 system context；
         // shell（Shizuku）保持 uid 2000，用 FakeContext 建屏，校验降级为宽松档。
+        val preferVdm = request.optBoolean("prefer_vdm", false)
         val originalUid = Process.myUid()
-        val privileged = originalUid == Process.ROOT_UID || originalUid == Process.SYSTEM_UID
+        val privileged = !preferVdm && (originalUid == Process.ROOT_UID || originalUid == Process.SYSTEM_UID)
         if (privileged) {
             // 切换至 SYSTEM_UID (1000) 以通过 DisplayManagerService 对 ADD_TRUSTED_DISPLAY 与 CAPTURE_VIDEO_OUTPUT 的校验
             switchToSystemUidIfPossible()
+        } else if (preferVdm) {
+            // VDM 的 CDM 关联归属 com.android.shell (uid 2000)，调用者需为 shell uid。
+            // root 启动的桥切到 SHELL_UID；Shizuku 启动本就是 SHELL_UID。
+            switchToShellUidIfPossible()
         }
 
         val systemContext = resolveSystemContext()
-        val virtualDisplay = if (privileged) {
+        // prefer_vdm 时只尝试 VirtualDeviceManager 独立电源组虚拟设备；
+        // 失败由外层桥以原样参数重新拉起普通路径，保证 root 受信任 flags 不退化。
+        var vdmSession: VirtualDeviceSession? = null
+        val vdmDisplay = if (preferVdm) {
+            VirtualDeviceSession.create()?.let { session ->
+                val vd = runCatching {
+                    session.createVirtualDisplay(
+                        CanvasRoutingPolicy.VIRTUAL_DISPLAY_NAME,
+                        width,
+                        height,
+                        densityDpi,
+                        surface,
+                        CanvasRoutingPolicy.TRUSTED_INTERACTIVE_FLAGS and
+                            CanvasRoutingPolicy.FLAG_OWN_DISPLAY_GROUP.inv(),
+                    )
+                }.getOrNull()
+                if (vd != null) {
+                    vdmSession = session
+                    vd
+                } else {
+                    session.close()
+                    null
+                }
+            }
+        } else {
+            null
+        }
+        if (preferVdm && vdmDisplay == null) {
+            surface.release()
+            println(RESULT_PREFIX + JSONObject().put("ok", false).put("code", "VDM_UNAVAILABLE"))
+            exitProcess(1)
+        }
+        retainedVirtualDevice = vdmSession
+        val virtualDisplay = vdmDisplay ?: if (privileged) {
             createTrustedVirtualDisplay(systemContext, surface, width, height, densityDpi)
         } else {
             createShellVirtualDisplay(surface, width, height, densityDpi)
@@ -212,6 +253,7 @@ internal object VirtualDisplayCommandMain {
             powerService = powerService,
         )
 
+        println("${BACKEND_PREFIX}${if (retainedVirtualDevice != null) "VDM" else "PLAIN"}")
         println("$READY_PREFIX$displayId")
         System.out.flush()
 
@@ -254,12 +296,15 @@ internal object VirtualDisplayCommandMain {
         val powerLock = retainedPowerWakeLock
         val vd = retainedVirtualDisplay
         val surf = retainedSurface
+        val vdm = retainedVirtualDevice
         retainedPowerWakeLock = null
         retainedVirtualDisplay = null
         retainedSurface = null
+        retainedVirtualDevice = null
         runCatching { powerLock?.close() }
         runCatching { vd?.release() }
         runCatching { surf?.release() }
+        runCatching { vdm?.close() }
     }
 
     private fun exemptHiddenApis() {
@@ -269,6 +314,7 @@ internal object VirtualDisplayCommandMain {
                 "Landroid/view/",
                 "Landroid/hardware/display/",
                 "Landroid/app/",
+                "Landroid/companion/",
             )
         }
     }
@@ -278,6 +324,15 @@ internal object VirtualDisplayCommandMain {
         runCatching {
             if (Process.myUid() == Process.ROOT_UID) {
                 android.system.Os.setuid(Process.SYSTEM_UID)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun switchToShellUidIfPossible() {
+        runCatching {
+            if (Process.myUid() == Process.ROOT_UID) {
+                android.system.Os.setuid(Process.SHELL_UID)
             }
         }
     }
