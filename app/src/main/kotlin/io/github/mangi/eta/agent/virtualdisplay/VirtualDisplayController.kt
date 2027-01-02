@@ -34,6 +34,7 @@ import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.ModuleConfig
 import io.github.mangi.eta.core.safeLogType
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -43,6 +44,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
 import org.json.JSONObject
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 
@@ -151,6 +153,7 @@ internal object VirtualDisplayController {
 
     private const val AUDIO_LEDGER_PREFS = "eta_vd_audio_ops_ledger"
     private const val AUDIO_LEDGER_KEY = "entries"
+    private const val AUDIO_TOUCHED_KEY = "touched_packages"
 
     fun isBackendAvailable(rootAvailable: Boolean, lsposedAvailable: Boolean): Boolean =
         rootAvailable || lsposedAvailable || ShizukuAccess.isGranted
@@ -231,6 +234,7 @@ internal object VirtualDisplayController {
             try {
                 for (pkg in packages) {
                     synchronized(lock) { mutedPackages.add(pkg) }
+                    addTouchedPackage(appContext, pkg)
                     val ledger = ensureAudioOpLedger(appContext, exec, userId, pkg)
                     if (enabled) {
                         val beforePlay = readAppOpsMode(exec, userId, pkg, "PLAY_AUDIO")
@@ -486,7 +490,8 @@ internal object VirtualDisplayController {
         )
         reconcilePersistedLedger(appContext, rootAvailable)
         mutePackageAudioFocusIfPossible(
-            appContext, packageName, rootAvailable, manualMuted = sessionMuted,
+            appContext, packageName, rootAvailable,
+            manualMuted = sessionMuted, awaitApplied = true,
         )
 
         var launchedByRoot = false
@@ -1208,6 +1213,7 @@ internal object VirtualDisplayController {
         packageName: String,
         rootAvailable: () -> Boolean,
         manualMuted: Boolean = manualAudioMuted,
+        awaitApplied: Boolean = false,
     ) {
         val valid = DeviceToolContract.validPackageName(packageName)
         val rootOk = rootAvailable()
@@ -1219,9 +1225,11 @@ internal object VirtualDisplayController {
         }
         synchronized(lock) { mutedPackages.add(packageName) }
         val userId = DeviceToolContract.appUserId(context)
+        val done = if (awaitApplied) CountDownLatch(1) else null
         audioOpsExecutor.execute {
             val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
             try {
+                addTouchedPackage(context, packageName)
                 val ledger = ensureAudioOpLedger(context, exec, userId, packageName)
                 val beforeFocus = readAppOpsMode(exec, userId, packageName, "TAKE_AUDIO_FOCUS")
                 if (writeAppOpsMode(exec, userId, packageName, "TAKE_AUDIO_FOCUS", "ignore")) {
@@ -1247,7 +1255,12 @@ internal object VirtualDisplayController {
                 AndroidAgentLogger.test("新包音频策略异常：包=$packageName")
             } finally {
                 exec.close()
+                done?.countDown()
             }
+        }
+        if (done != null) {
+            val applied = runCatching { done.await(2_000L, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+            AndroidAgentLogger.test("首包音频策略同步等待：包=$packageName 已落地=$applied")
         }
     }
 
@@ -1264,6 +1277,7 @@ internal object VirtualDisplayController {
         audioOpsExecutor.execute {
             val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
             try {
+                addTouchedPackage(context, packageName)
                 val ledger = ensureAudioOpLedger(context, exec, userId, packageName)
                 val before = readAppOpsMode(exec, userId, packageName, "TAKE_AUDIO_FOCUS")
                 if (writeAppOpsMode(exec, userId, packageName, "TAKE_AUDIO_FOCUS", "allow")) {
@@ -1289,7 +1303,7 @@ internal object VirtualDisplayController {
     ) {
         val appContext = context.applicationContext
         val toRestore = synchronized(lock) {
-            val copy = (mutedPackages + audioOpLedger.keys).distinct()
+            val copy = (mutedPackages + audioOpLedger.keys + readTouchedPackages(appContext)).distinct()
             mutedPackages.clear()
             copy
         }
@@ -1301,55 +1315,99 @@ internal object VirtualDisplayController {
             return
         }
         val userId = DeviceToolContract.appUserId(appContext)
+        val touched = readTouchedPackages(appContext)
         audioOpsExecutor.execute {
             val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
             try {
                 for (pkg in toRestore) {
                     if (!DeviceToolContract.validPackageName(pkg)) continue
-                    val ledger = synchronized(lock) { audioOpLedger[pkg] } ?: continue
-                    restorePackageAppOps(exec, userId, pkg, ledger, restoreFocus = true)
-                    synchronized(lock) { audioOpLedger.remove(pkg) }
-                    removePersistedLedger(appContext, pkg)
+                    val ledger = synchronized(lock) { audioOpLedger[pkg] }
+                    if (ledger != null) {
+                        restorePackageAppOps(exec, userId, pkg, ledger, restoreFocus = true)
+                        if (ledger.writtenPlayAudio == null && ledger.writtenTakeFocus == null) {
+                            synchronized(lock) { audioOpLedger.remove(pkg) }
+                            removePersistedLedger(appContext, pkg)
+                            removeTouchedPackage(appContext, pkg)
+                        }
+                    } else if (pkg in touched) {
+                        clearTouchedResidual(exec, userId, pkg)
+                        removeTouchedPackage(appContext, pkg)
+                    }
                 }
             } catch (_: Throwable) {
-                AndroidAgentLogger.test("音频干预恢复异常：保留持久化账本待下次启动对账")
+                AndroidAgentLogger.test("音频干预恢复异常：保留持久化账本与名单待下次启动对账")
             } finally {
                 exec.close()
             }
         }
     }
 
-    /** [Eta-Fork] 下次启动时先对账清理上次进程退出遗留的 appops 干预，避免永久静音。 */
+    /**
+     * [Eta-Fork] 下次启动时按持久化账本与「我方干预过」名单对账。
+     * 只清理名单内的包，不扫描全系统，避免误伤用户手动设静音的应用。
+     */
     private fun reconcilePersistedLedger(
         context: Context,
         rootAvailable: () -> Boolean,
     ) {
+        val appContext = context.applicationContext
         audioOpsExecutor.execute {
-            val persisted = readPersistedLedger(context)
-            if (persisted.isEmpty()) return@execute
-            AndroidAgentLogger.test("启动音频对账：持久化账本包数=${persisted.size}，root可用=${rootAvailable()}")
+            val persisted = readPersistedLedger(appContext)
+            val touched = readTouchedPackages(appContext)
+            val packages = (persisted.keys + touched).distinct()
+            if (packages.isEmpty()) return@execute
+            AndroidAgentLogger.test(
+                "启动音频对账：账本包数=${persisted.size}，干预名单包数=${touched.size}，" +
+                    "root可用=${rootAvailable()}",
+            )
             if (!rootAvailable()) return@execute
             val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
-            val userId = DeviceToolContract.appUserId(context)
+            val userId = DeviceToolContract.appUserId(appContext)
             try {
-                for ((pkg, ledger) in persisted) {
+                for (pkg in packages) {
                     if (!DeviceToolContract.validPackageName(pkg)) {
-                        removePersistedLedger(context, pkg)
+                        removePersistedLedger(appContext, pkg)
+                        removeTouchedPackage(appContext, pkg)
                         continue
                     }
-                    val pending = ledger.writtenPlayAudio != null || ledger.writtenTakeFocus != null
+                    val ledger = persisted[pkg]
+                    val pending = ledger != null &&
+                        (ledger.writtenPlayAudio != null || ledger.writtenTakeFocus != null)
                     if (pending) {
-                        restorePackageAppOps(exec, userId, pkg, ledger, restoreFocus = true)
+                        ledger?.let { restorePackageAppOps(exec, userId, pkg, it, restoreFocus = true) }
+                    } else if (pkg in touched) {
+                        clearTouchedResidual(exec, userId, pkg)
                     }
-                    removePersistedLedger(context, pkg)
-                    AndroidAgentLogger.test("启动音频对账：包=$pkg 残留已清理，待恢复=$pending")
+                    val stillPending = ledger != null &&
+                        (ledger.writtenPlayAudio != null || ledger.writtenTakeFocus != null)
+                    if (!stillPending) {
+                        removePersistedLedger(appContext, pkg)
+                        removeTouchedPackage(appContext, pkg)
+                    }
+                    AndroidAgentLogger.test("启动音频对账：包=$pkg 处理完成，待恢复=$stillPending")
                 }
             } catch (_: Throwable) {
-                AndroidAgentLogger.test("启动音频对账异常：保留账本待下次重试")
+                AndroidAgentLogger.test("启动音频对账异常：保留账本与名单待下次重试")
             } finally {
                 exec.close()
             }
         }
+    }
+
+    /** [Eta-Fork] 名单内但无待恢复账本的包：复查是否仍残留我方 ignore 并写回 default。 */
+    private fun clearTouchedResidual(
+        exec: BoundedRootCommandExecutor,
+        userId: Int,
+        packageName: String,
+    ) {
+        val play = readAppOpsMode(exec, userId, packageName, "PLAY_AUDIO")
+        val focus = readAppOpsMode(exec, userId, packageName, "TAKE_AUDIO_FOCUS")
+        if (play == "ignore") writeAppOpsMode(exec, userId, packageName, "PLAY_AUDIO", "default")
+        if (focus == "ignore") writeAppOpsMode(exec, userId, packageName, "TAKE_AUDIO_FOCUS", "default")
+        AndroidAgentLogger.test(
+            "干预名单残留复查：包=$packageName PLAY_AUDIO=$play TAKE_AUDIO_FOCUS=$focus " +
+                "已纠偏=${play == "ignore" || focus == "ignore"}",
+        )
     }
 
     private fun ensureAudioOpLedger(
@@ -1522,6 +1580,47 @@ internal object VirtualDisplayController {
                 root.remove(packageName)
                 prefs.edit().putString(AUDIO_LEDGER_KEY, root.toString()).commit()
             }
+        }
+    }
+
+    /** [Eta-Fork] 独立持久化的「我方干预过」包名名单，先落盘再写 appops。 */
+    private fun readTouchedPackages(context: Context): Set<String> {
+        val raw = runCatching {
+            context.applicationContext
+                .getSharedPreferences(AUDIO_LEDGER_PREFS, Context.MODE_PRIVATE)
+                .getString(AUDIO_TOUCHED_KEY, "") ?: ""
+        }.getOrDefault("")
+        if (raw.isBlank()) return emptySet()
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptySet()
+        val result = linkedSetOf<String>()
+        for (i in 0 until arr.length()) {
+            arr.optString(i).takeIf { it.isNotBlank() }?.let { result.add(it) }
+        }
+        return result
+    }
+
+    private fun addTouchedPackage(context: Context, packageName: String) {
+        val existing = readTouchedPackages(context)
+        if (packageName in existing) return
+        val arr = JSONArray()
+        existing.forEach { arr.put(it) }
+        arr.put(packageName)
+        runCatching {
+            context.applicationContext
+                .getSharedPreferences(AUDIO_LEDGER_PREFS, Context.MODE_PRIVATE)
+                .edit().putString(AUDIO_TOUCHED_KEY, arr.toString()).commit()
+        }
+    }
+
+    private fun removeTouchedPackage(context: Context, packageName: String) {
+        val existing = readTouchedPackages(context)
+        if (packageName !in existing) return
+        val arr = JSONArray()
+        existing.filter { it != packageName }.forEach { arr.put(it) }
+        runCatching {
+            context.applicationContext
+                .getSharedPreferences(AUDIO_LEDGER_PREFS, Context.MODE_PRIVATE)
+                .edit().putString(AUDIO_TOUCHED_KEY, arr.toString()).commit()
         }
     }
 
