@@ -1909,4 +1909,6 @@
   <string name="onboarding_action_skip_linux">暫不安裝，直接進入</string>
   <string name="onboarding_toast_linux_started">已開始在背景準備 %1$s 環境</string>
   <string name="settings_run_onboarding_title">初次使用引導</string>
+  <string name="overlay_virtual_mute">靜音虛擬屏</string>
+  <string name="overlay_virtual_unmute">恢復虛擬屏聲音</string>
 </resources>

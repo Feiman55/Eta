@@ -371,6 +371,11 @@ internal class AgentRuntimeOverlayHost(
                     onSwitchVirtualDisplayOrientation = {
                         VirtualDisplayController.switchManualOrientation(serviceContext)
                     },
+                    onToggleVirtualDisplayAudioMute = {
+                        VirtualDisplayController.setManualAudioMuted(
+                            !virtualDisplayState.value.audioMuted,
+                        )
+                    },
                     onTapVirtualCanvas = { nx, ny, longPress ->
                         if (!VirtualDisplayController.isManualEcoMode()) {
                             VirtualDisplayController.dispatchUserTapOnCanvas(nx, ny, longPress)

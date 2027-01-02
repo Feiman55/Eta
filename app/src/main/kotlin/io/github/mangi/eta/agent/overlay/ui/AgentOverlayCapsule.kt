@@ -96,6 +96,8 @@ import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.Compress
 import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.ExpandLess
+import top.yukonga.miuix.kmp.icon.symbol.NotificationMuted
+import top.yukonga.miuix.kmp.icon.symbol.Notifications
 import top.yukonga.miuix.kmp.icon.symbol.Pause
 import top.yukonga.miuix.kmp.icon.symbol.Play
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
@@ -130,6 +132,7 @@ internal fun AgentOverlayCapsule(
     onResumeVirtualDisplay: () -> Unit = {},
     onFullscreenVirtualDisplay: () -> Unit = {},
     onSwitchVirtualDisplayOrientation: () -> Unit = {},
+    onToggleVirtualDisplayAudioMute: () -> Unit = {},
     onTapVirtualCanvas: (Float, Float, Boolean) -> Unit = { _, _, _ -> },
     onSwipeVirtualCanvas: (Float, Float, Float, Float, Int) -> Unit = { _, _, _, _, _ -> },
 ) {
@@ -401,6 +404,7 @@ internal fun AgentOverlayCapsule(
                         onResumeVirtualDisplay = onResumeVirtualDisplay,
                         onFullscreenVirtualDisplay = onFullscreenVirtualDisplay,
                         onSwitchVirtualDisplayOrientation = onSwitchVirtualDisplayOrientation,
+        onToggleVirtualDisplayAudioMute = onToggleVirtualDisplayAudioMute,
                         onTapVirtualCanvas = onTapVirtualCanvas,
                         onSwipeVirtualCanvas = onSwipeVirtualCanvas,
                     )
@@ -656,6 +660,7 @@ private fun ExpandedStagePanel(
     onResumeVirtualDisplay: () -> Unit,
     onFullscreenVirtualDisplay: () -> Unit,
     onSwitchVirtualDisplayOrientation: () -> Unit,
+    onToggleVirtualDisplayAudioMute: () -> Unit,
     onTapVirtualCanvas: (Float, Float, Boolean) -> Unit,
     onSwipeVirtualCanvas: (Float, Float, Float, Float, Int) -> Unit,
 ) {
@@ -722,12 +727,29 @@ private fun ExpandedStagePanel(
                         Alignment.CenterHorizontally,
                     ),
                 ) {
-                    CapsuleAction(
-                        icon = MiuixIcons.Symbol.Edit,
-                        label = stringResource(R.string.overlay_supplement),
-                        tint = MiuixTheme.colorScheme.onSurface,
-                        onClick = onEnterSupplement,
-                    )
+                    // [Eta-Fork] 手动虚拟屏最右按钮为静音开关（纯图标，无可见文字/提示）
+                    if (virtualDisplay.manualSession) {
+                        val muted = virtualDisplay.audioMuted
+                        CapsuleAction(
+                            icon = if (muted) {
+                                MiuixIcons.Symbol.NotificationMuted
+                            } else {
+                                MiuixIcons.Symbol.Notifications
+                            },
+                            label = stringResource(
+                                if (muted) R.string.overlay_virtual_unmute else R.string.overlay_virtual_mute,
+                            ),
+                            tint = MiuixTheme.colorScheme.onSurface,
+                            onClick = onToggleVirtualDisplayAudioMute,
+                        )
+                    } else {
+                        CapsuleAction(
+                            icon = MiuixIcons.Symbol.Edit,
+                            label = stringResource(R.string.overlay_supplement),
+                            tint = MiuixTheme.colorScheme.onSurface,
+                            onClick = onEnterSupplement,
+                        )
+                    }
                     if (virtualDisplay.manualSession) {
                         OrientationCapsuleAction(
                             landscape = virtualDisplay.landscape,

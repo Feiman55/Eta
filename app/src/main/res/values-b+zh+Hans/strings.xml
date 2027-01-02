@@ -2012,4 +2012,6 @@
   <string name="onboarding_action_skip_linux">暂不安装，直接进入</string>
   <string name="onboarding_toast_linux_started">已开始在后台准备 %1$s 环境</string>
   <string name="settings_run_onboarding_title">初次使用引导</string>
+  <string name="overlay_virtual_mute">静音虚拟屏</string>
+  <string name="overlay_virtual_unmute">恢复虚拟屏声音</string>
 </resources>

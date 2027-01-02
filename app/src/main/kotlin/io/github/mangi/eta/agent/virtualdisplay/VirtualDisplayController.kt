@@ -30,9 +30,12 @@ import io.github.mangi.eta.agent.device.DeviceToolContract
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.device.ShizukuAccess
 import io.github.mangi.eta.agent.terminal.ShellProcessSupervisor
+import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.ModuleConfig
 import io.github.mangi.eta.core.safeLogType
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
@@ -127,6 +130,25 @@ internal object VirtualDisplayController {
     private var sessionAppContext: Context? = null
     private val mutedPackages = linkedSetOf<String>()
 
+    /** [Eta-Fork] 手动虚拟屏当前静音态，切换时同步写入 Prefs 供下次手动启动沿用。 */
+    @Volatile
+    private var manualAudioMuted = false
+
+    /** [Eta-Fork] 串行执行虚拟屏相关 appops，避免与主屏音频决策并发竞争。 */
+    private val audioOpsExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "eta-vd-audio-ops").apply { isDaemon = true }
+    }
+
+    private data class AudioOpOverride(
+        val originalPlayAudio: String,
+        val originalTakeFocus: String,
+        var writtenPlayAudio: String? = null,
+        var writtenTakeFocus: String? = null,
+    )
+
+    /** 包名 -> 我们介入前的 appops 原值；仅在 audioOpsExecutor 内访问。 */
+    private val audioOpLedger = linkedMapOf<String, AudioOpOverride>()
+
     fun isBackendAvailable(rootAvailable: Boolean, lsposedAvailable: Boolean): Boolean =
         rootAvailable || lsposedAvailable || ShizukuAccess.isGranted
 
@@ -156,7 +178,8 @@ internal object VirtualDisplayController {
             val pkg = current.packageName
             if (enabled) {
                 highFrequencyPreview = false
-                if (pkg.isNotBlank()) allowPackageAudioFocus(pkg)
+                // [Eta-Fork] 静音态下节能挂机也不放行音频焦点，保证节能与接管态都静音。
+                if (pkg.isNotBlank() && !current.audioMuted) allowPackageAudioFocus(pkg)
             } else {
                 lastUiFrameAtElapsedMs = 0L
                 highFrequencyPreview = true
@@ -171,6 +194,44 @@ internal object VirtualDisplayController {
     fun isManualEcoMode(): Boolean = synchronized(lock) {
         val current = mutableSnapshots.value
         current.active && current.manualSession && current.ecoMode
+    }
+
+    /** [Eta-Fork] 手动虚拟屏静音开关：只作用于当前会话内的包，末态留存供下次手动启动沿用。 */
+    fun setManualAudioMuted(enabled: Boolean) {
+        synchronized(lock) {
+            val current = mutableSnapshots.value
+            if (!current.active || !current.manualSession || current.audioMuted == enabled) return
+            mutableSnapshots.value = current.copy(audioMuted = enabled)
+            manualAudioMuted = enabled
+        }
+        Prefs.setManualVirtualDisplayAudioMuted(enabled)
+        val appContext = sessionAppContext ?: return
+        val rootAvailable = sessionRootAvailable
+        val packages = synchronized(lock) { mutedPackages.toList() }
+        if (packages.isEmpty() || !rootAvailable()) return
+        val eco = synchronized(lock) { mutableSnapshots.value.ecoMode }
+        val userId = DeviceToolContract.appUserId(appContext)
+        audioOpsExecutor.execute {
+            val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
+            try {
+                for (pkg in packages) {
+                    if (!DeviceToolContract.validPackageName(pkg)) continue
+                    val ledger = ensureAudioOpLedger(exec, userId, pkg)
+                    if (enabled) {
+                        writeAppOpsMode(exec, userId, pkg, "PLAY_AUDIO", "ignore")
+                        ledger.writtenPlayAudio = "ignore"
+                        writeAppOpsMode(exec, userId, pkg, "TAKE_AUDIO_FOCUS", "ignore")
+                        ledger.writtenTakeFocus = "ignore"
+                    } else {
+                        restorePackageAppOps(exec, userId, pkg, ledger, restoreFocus = true, focusEco = eco)
+                    }
+                }
+            } catch (_: Throwable) {
+                // 部分 ROM 不支持对应 appops，保留会话状态与偏好，不阻断虚拟屏。
+            } finally {
+                exec.close()
+            }
+        }
     }
 
     /** [Eta-Fork] 点「接管」或「全屏」前主动抓一帧当前画面，避免依赖下一帧回调。 */
@@ -391,6 +452,7 @@ internal object VirtualDisplayController {
         }
         checkCancellation()
         val appContext = context.applicationContext
+        manualAudioMuted = if (manual) Prefs.manualVirtualDisplayAudioMuted() else false
         mutePackageAudioFocusIfPossible(appContext, packageName, rootAvailable)
 
         var launchedByRoot = false
@@ -438,6 +500,7 @@ internal object VirtualDisplayController {
                     materializingToMain = false,
                     manualSession = manual,
                     ecoMode = false,
+                    audioMuted = if (manual) manualAudioMuted else false,
                     landscape = landscape,
                 )
             }
@@ -467,6 +530,7 @@ internal object VirtualDisplayController {
         if (!snap.active || !snap.manualSession) return false
         val launch = synchronized(lock) { lastManualLaunch } ?: return false
         val wasEco = snap.ecoMode
+        val wasMuted = snap.audioMuted
         val newLandscape = !snap.landscape
         orientationSwitchUntilMs = SystemClock.elapsedRealtime() + 2_000L
         try {
@@ -483,6 +547,8 @@ internal object VirtualDisplayController {
             ) ?: return false
             setUserControlling(true)
             if (wasEco) setEcoMode(true)
+            val rebuilt = synchronized(lock) { mutableSnapshots.value }
+            if (wasMuted && !rebuilt.audioMuted) setManualAudioMuted(true)
             rememberManualOrientation(context, launch.packageName, newLandscape)
             return id > 0
         } finally {
@@ -822,6 +888,7 @@ internal object VirtualDisplayController {
             lastFrameAtElapsedMs = 0L
             sessionRootAvailable = { RootAccess.isGranted }
             sessionAppContext = null
+            manualAudioMuted = false
             detached to traceLine
         }
         AndroidAgentLogger.info(trace)
@@ -1086,6 +1153,12 @@ internal object VirtualDisplayController {
     private const val HANDOFF_METHOD_LAUNCH_FALLBACK = "launch_fallback"
     private const val HANDOFF_METHOD_FAILED = "failed"
 
+    /**
+     * [Eta-Fork] 只干预进入虚拟屏的包：
+     * - 静音态下同时施加 PLAY_AUDIO ignore 与 TAKE_AUDIO_FOCUS ignore；
+     * - 有声态下维持原有 TAKE_AUDIO_FOCUS ignore 焦点防护。
+     * 改动前的原值记入账本，推前台或结束时只撤销我们自己写下的值。
+     */
     private fun mutePackageAudioFocusIfPossible(
         context: Context,
         packageName: String,
@@ -1094,14 +1167,21 @@ internal object VirtualDisplayController {
         if (!rootAvailable() || !DeviceToolContract.validPackageName(packageName)) return
         val added = synchronized(lock) { mutedPackages.add(packageName) }
         if (!added) return
+        val mutePlayAudio = synchronized(lock) {
+            val snap = mutableSnapshots.value
+            snap.active && snap.manualSession && snap.audioMuted
+        }
         val userId = DeviceToolContract.appUserId(context)
-        thread(name = "eta-vd-audio-shield", isDaemon = true) {
+        audioOpsExecutor.execute {
             val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
             try {
-                exec.execute(
-                    "cmd appops set --user $userId ${DeviceToolContract.quote(packageName)} TAKE_AUDIO_FOCUS ignore",
-                    timeoutMillis = 3_000L,
-                )
+                val ledger = ensureAudioOpLedger(exec, userId, packageName)
+                if (mutePlayAudio) {
+                    writeAppOpsMode(exec, userId, packageName, "PLAY_AUDIO", "ignore")
+                    ledger.writtenPlayAudio = "ignore"
+                }
+                writeAppOpsMode(exec, userId, packageName, "TAKE_AUDIO_FOCUS", "ignore")
+                ledger.writtenTakeFocus = "ignore"
             } catch (_: Throwable) {
                 // 忽略部分 ROM appops 差异
             } finally {
@@ -1110,19 +1190,19 @@ internal object VirtualDisplayController {
         }
     }
 
-    /** [Eta-Fork] 节能挂机放行目标应用音频焦点，保证视频/游戏声音正常输出。 */
+    /** [Eta-Fork] 有声节能挂机放行目标应用音频焦点；手动静音态下不调用此方法。 */
     private fun allowPackageAudioFocus(packageName: String) {
         val context = sessionAppContext ?: return
         val rootAvailable = sessionRootAvailable
         if (!rootAvailable() || !DeviceToolContract.validPackageName(packageName)) return
+        if (synchronized(lock) { mutableSnapshots.value.audioMuted }) return
         val userId = DeviceToolContract.appUserId(context)
-        thread(name = "eta-vd-audio-allow", isDaemon = true) {
+        audioOpsExecutor.execute {
             val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
             try {
-                exec.execute(
-                    "cmd appops set --user $userId ${DeviceToolContract.quote(packageName)} TAKE_AUDIO_FOCUS allow",
-                    timeoutMillis = 3_000L,
-                )
+                val ledger = ensureAudioOpLedger(exec, userId, packageName)
+                writeAppOpsMode(exec, userId, packageName, "TAKE_AUDIO_FOCUS", "allow")
+                ledger.writtenTakeFocus = "allow"
             } catch (_: Throwable) {
             } finally {
                 exec.close()
@@ -1130,6 +1210,10 @@ internal object VirtualDisplayController {
         }
     }
 
+    /**
+     * [Eta-Fork] 移交主屏或结束会话时撤销我们的 appops 干预，主屏前台软件始终按自己的决策出声。
+     * 只在当前模式仍等于我们最后一次写入的值时恢复原值；期间若主屏或用户自行改过则不写。
+     */
     private fun restoreMutedPackages(
         context: Context,
         rootAvailable: () -> Boolean,
@@ -1139,22 +1223,87 @@ internal object VirtualDisplayController {
             mutedPackages.clear()
             copy
         }
-        if (toRestore.isEmpty() || !rootAvailable()) return
-        val userId = DeviceToolContract.appUserId(context)
-        thread(name = "eta-vd-audio-restore", isDaemon = true) {
+        if (toRestore.isEmpty() || !rootAvailable()) {
+            audioOpsExecutor.execute { audioOpLedger.clear() }
+            return
+        }
+        val userId = DeviceToolContract.appUserId(context.applicationContext)
+        audioOpsExecutor.execute {
             val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
             try {
                 for (pkg in toRestore) {
                     if (!DeviceToolContract.validPackageName(pkg)) continue
-                    exec.execute(
-                        "cmd appops set --user $userId ${DeviceToolContract.quote(pkg)} TAKE_AUDIO_FOCUS allow",
-                        timeoutMillis = 3_000L,
-                    )
+                    val ledger = audioOpLedger[pkg] ?: continue
+                    restorePackageAppOps(exec, userId, pkg, ledger, restoreFocus = true, focusEco = false)
+                    audioOpLedger.remove(pkg)
                 }
             } catch (_: Throwable) {
             } finally {
                 exec.close()
             }
+        }
+    }
+
+    private fun ensureAudioOpLedger(
+        exec: BoundedRootCommandExecutor,
+        userId: Int,
+        packageName: String,
+    ): AudioOpOverride = audioOpLedger.getOrPut(packageName) {
+        AudioOpOverride(
+            originalPlayAudio = readAppOpsMode(exec, userId, packageName, "PLAY_AUDIO") ?: "default",
+            originalTakeFocus = readAppOpsMode(exec, userId, packageName, "TAKE_AUDIO_FOCUS") ?: "default",
+        )
+    }
+
+    private fun readAppOpsMode(
+        exec: BoundedRootCommandExecutor,
+        userId: Int,
+        packageName: String,
+        op: String,
+    ): String? {
+        val stdout = runCatching {
+            exec.execute(
+                "cmd appops get --user $userId ${DeviceToolContract.quote(packageName)}",
+                timeoutMillis = 3_000L,
+            ).stdout
+        }.getOrNull() ?: return null
+        val line = stdout.lineSequence()
+            .firstOrNull { it.trimStart().startsWith(op, ignoreCase = true) } ?: return null
+        val rest = line.trimStart().substringAfter(op, "").trimStart().removePrefix(":").trim()
+        val token = rest.substringBefore(' ').substringBefore('\t').trim().lowercase()
+        return token.takeIf { it in setOf("allow", "ignore", "default", "foreground") }
+    }
+
+    private fun writeAppOpsMode(
+        exec: BoundedRootCommandExecutor,
+        userId: Int,
+        packageName: String,
+        op: String,
+        mode: String,
+    ) {
+        exec.execute(
+            "cmd appops set --user $userId ${DeviceToolContract.quote(packageName)} $op $mode",
+            timeoutMillis = 3_000L,
+        )
+    }
+
+    private fun restorePackageAppOps(
+        exec: BoundedRootCommandExecutor,
+        userId: Int,
+        packageName: String,
+        ledger: AudioOpOverride,
+        restoreFocus: Boolean,
+        focusEco: Boolean,
+    ) {
+        val writtenPlay = ledger.writtenPlayAudio
+        if (writtenPlay != null && readAppOpsMode(exec, userId, packageName, "PLAY_AUDIO") == writtenPlay) {
+            writeAppOpsMode(exec, userId, packageName, "PLAY_AUDIO", ledger.originalPlayAudio)
+            ledger.writtenPlayAudio = null
+        }
+        if (restoreFocus) {
+            val targetFocus = if (focusEco) "allow" else "ignore"
+            writeAppOpsMode(exec, userId, packageName, "TAKE_AUDIO_FOCUS", targetFocus)
+            ledger.writtenTakeFocus = targetFocus
         }
     }
 

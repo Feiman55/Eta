@@ -58,6 +58,7 @@ internal object Prefs {
         const val AGENT_DISABLED_TOOLS_JSON = "agent_disabled_tools_json"
         const val AGENT_CONVERSATION_TOOL_PROFILES_JSON = "agent_conversation_tool_profiles_json"
         const val AGENT_DEFAULT_TOOL_PROFILE = "agent_default_tool_profile"
+        const val AGENT_MANUAL_VD_AUDIO_MUTED = "agent_manual_vd_audio_muted"
 
         /** 全部布尔开关及其默认值。 */
         val BOOLEAN_DEFAULTS: Map<String, Boolean> = mapOf(
@@ -204,6 +205,16 @@ internal object Prefs {
 
     fun putLocalAgentString(key: String, value: String): Boolean =
         runCatching { localAgent?.edit()?.putString(key, value)?.commit() == true }.getOrDefault(false)
+
+    /** [Eta-Fork] 手动虚拟屏上次结束时的静音末态，下次手动启动沿用；自动会话不读不写。 */
+    fun manualVirtualDisplayAudioMuted(): Boolean =
+        runCatching { localAgent?.getBoolean(Keys.AGENT_MANUAL_VD_AUDIO_MUTED, false) ?: false }
+            .getOrDefault(false)
+
+    fun setManualVirtualDisplayAudioMuted(muted: Boolean): Boolean =
+        runCatching {
+            localAgent?.edit()?.putBoolean(Keys.AGENT_MANUAL_VD_AUDIO_MUTED, muted)?.commit() == true
+        }.getOrDefault(false)
 
     fun defaultReasoningEffort(
         preferences: SharedPreferences? = localAgent ?: remote,
