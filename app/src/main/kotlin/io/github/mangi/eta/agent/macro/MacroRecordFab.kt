@@ -296,11 +296,15 @@ internal object MacroRecordFab {
             val theme = saveTheme
             val kind = recordKind
             captureCallback = null
-            hide()
             if (callback != null) {
+                // 滑点重取回填保持原样：录完收球。
+                hide()
                 callback(draft)
             } else {
-                MacroSaveOverlay.show(context, draft, theme, kind)
+                // 保存窗取消或点遮罩只关窗、留球并回到待录制状态，可直接再点球重录；点保存才退球。
+                recording = false
+                render(false, 0)
+                MacroSaveOverlay.show(context, draft, theme, kind, onSaved = { hide() })
             }
         } else {
             val started = MacroRecorder.start(context, recordKind)

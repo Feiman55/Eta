@@ -29,7 +29,7 @@ internal data class MacroSaveTheme(
 
 /**
  * 录制结束就地弹出的保存窗：不拉起 Eta 主界面，直接在悬浮层改名并保存。
- * 配色优先取 Eta 当前主题快照，缺省时按系统深/浅模式兜底，取消或保存后立即收起。
+ * 配色优先取 Eta 当前主题快照，缺省时按系统深/浅模式兜底；取消仅关窗留球，保存后收起。
  */
 internal object MacroSaveOverlay {
     private var appContext: Context? = null
@@ -44,6 +44,7 @@ internal object MacroSaveOverlay {
         draft: MacroDraft,
         theme: MacroSaveTheme? = null,
         kind: MacroKind = MacroKind.MACRO,
+        onSaved: (() -> Unit)? = null,
     ) {
         if (draft.steps.isEmpty()) return
         hide()
@@ -227,6 +228,7 @@ internal object MacroSaveOverlay {
                     ),
                 )
                 hide()
+                onSaved?.invoke()
                 AndroidAgentLogger.info(
                     "MACRO_SAVE_OVERLAY_SAVED saved=$saved steps=${draft.steps.size} " +
                         "leadWaitMs=${draft.leadWaitMs} tailWaitMs=${draft.tailWaitMs}",
