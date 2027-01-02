@@ -96,7 +96,6 @@ import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.Compress
 import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.ExpandLess
-import top.yukonga.miuix.kmp.icon.symbol.NotificationMuted
 import top.yukonga.miuix.kmp.icon.symbol.Notifications
 import top.yukonga.miuix.kmp.icon.symbol.Pause
 import top.yukonga.miuix.kmp.icon.symbol.Play
@@ -732,7 +731,7 @@ private fun ExpandedStagePanel(
                         val muted = virtualDisplay.audioMuted
                         CapsuleAction(
                             icon = if (muted) {
-                                MiuixIcons.Symbol.NotificationMuted
+                                ManualVirtualDisplayMutedSymbol
                             } else {
                                 MiuixIcons.Symbol.Notifications
                             },

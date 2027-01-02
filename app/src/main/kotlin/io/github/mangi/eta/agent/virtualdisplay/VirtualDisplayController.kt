@@ -221,17 +221,7 @@ internal object VirtualDisplayController {
         Prefs.setManualVirtualDisplayAudioMuted(enabled)
         val appContext = sessionAppContext
         val rootAvailable = sessionRootAvailable
-        AndroidAgentLogger.test(
-            "点击静音开关：目标=${if (enabled) "静音" else "有声"}，包列表=$packages，" +
-                "root可用=${rootAvailable()}，节能=${synchronized(lock) { mutableSnapshots.value.ecoMode }}",
-        )
-        if (appContext == null || !rootAvailable()) {
-            AndroidAgentLogger.test(
-                "点击静音开关：未施加 appops，context=${if (appContext == null) "空" else "有"} " +
-                    "root可用=${rootAvailable()}",
-            )
-            return
-        }
+        if (appContext == null || !rootAvailable()) return
         val eco = synchronized(lock) { mutableSnapshots.value.ecoMode }
         val userId = DeviceToolContract.appUserId(appContext)
         audioOpsExecutor.execute {
@@ -245,26 +235,20 @@ internal object VirtualDisplayController {
                     addTouchedPackage(appContext, pkg)
                     val ledger = ensureAudioOpLedger(appContext, exec, userId, pkg)
                     if (enabled) {
-                        val beforePlay = readAppOpsMode(exec, userId, pkg, "PLAY_AUDIO")
                         if (writeAppOpsMode(exec, userId, pkg, "PLAY_AUDIO", "ignore")) {
                             ledger.writtenPlayAudio = "ignore"
                             savePersistedLedger(appContext, pkg, ledger)
                         }
-                        val beforeFocus = readAppOpsMode(exec, userId, pkg, "TAKE_AUDIO_FOCUS")
                         if (writeAppOpsMode(exec, userId, pkg, "TAKE_AUDIO_FOCUS", "ignore")) {
                             ledger.writtenTakeFocus = "ignore"
                             savePersistedLedger(appContext, pkg, ledger)
                         }
-                        AndroidAgentLogger.test(
-                            "点击静音：包=$pkg PLAY_AUDIO $beforePlay→ignore，TAKE_AUDIO_FOCUS $beforeFocus→ignore",
-                        )
                     } else {
                         restorePackageAppOps(exec, userId, pkg, ledger, restoreFocus = false, ecoFocus = eco)
                         savePersistedLedger(appContext, pkg, ledger)
                     }
                 }
             } catch (_: Throwable) {
-                AndroidAgentLogger.test("点击静音：appops 执行异常，保留会话状态与偏好")
             } finally {
                 exec.close()
             }
@@ -496,9 +480,6 @@ internal object VirtualDisplayController {
         sessionAppContext = appContext
         if (manual) {
             reconcilePersistedLedger(appContext, rootAvailable)
-            AndroidAgentLogger.test(
-                "手动虚拟屏启动音频策略：静音偏好=${if (sessionMuted) "是" else "否"}，首包=$packageName",
-            )
         }
         mutePackageAudioFocusIfPossible(
             appContext, packageName, rootAvailable,
@@ -689,9 +670,6 @@ internal object VirtualDisplayController {
         refreshLatestFrame()
         val handoffStartedAtMs = SystemClock.elapsedRealtime()
         val appContext = context.applicationContext
-        AndroidAgentLogger.test(
-            "推前台恢复：包名=${snapshot.packageName}，会话静音=${snapshot.audioMuted}，开始撤销音频干预",
-        )
         restoreMutedPackages(appContext, rootAvailable)
 
         val outcome = moveVirtualTaskToMainDisplay(
@@ -928,17 +906,10 @@ internal object VirtualDisplayController {
             highFrequencyPreview = false
             mutableSnapshots.value = VirtualDisplaySnapshot.Inactive
             ManualVirtualDisplayGrant.revoke(context)
-            AndroidAgentLogger.test(
-                "虚拟屏会话结束：原因=$reason，待恢复包数=${mutedPackages.size}，" +
-                    "context=${if (context != null) "有" else "无"}，内存账本数=${audioOpLedger.size}",
-            )
             if (context != null && mutedPackages.isNotEmpty()) {
                 restoreMutedPackages(context.applicationContext, rootAvailable)
             } else {
                 mutedPackages.clear()
-                if (context == null && audioOpLedger.isNotEmpty()) {
-                    AndroidAgentLogger.test("虚拟屏会话结束：无 context，保留持久化账本待下次启动对账")
-                }
             }
             val detached = displayResources
             displayResources = null
@@ -1230,16 +1201,9 @@ internal object VirtualDisplayController {
     ) {
         val valid = DeviceToolContract.validPackageName(packageName)
         val rootOk = rootAvailable()
-        if (!rootOk || !valid) {
-            if (sessionManual) {
-                AndroidAgentLogger.test(
-                    "新包音频策略跳过：包=$packageName root可用=$rootOk 包名合法=$valid",
-                )
-            }
-            return
-        }
+        if (!rootOk || !valid) return
         if (!sessionManual) {
-            // [Eta-Fork] 自动虚拟屏完全沿用上游焦点防护，不纳入静音/账本/名单/诊断。
+            // [Eta-Fork] 自动虚拟屏完全沿用上游焦点防护，不纳入静音/账本/名单机制。
             val added = synchronized(lock) { mutedPackages.add(packageName) }
             if (!added) return
             val autoUserId = DeviceToolContract.appUserId(context)
@@ -1270,36 +1234,24 @@ internal object VirtualDisplayController {
             try {
                 addTouchedPackage(context, packageName)
                 val ledger = ensureAudioOpLedger(context, exec, userId, packageName)
-                val beforeFocus = readAppOpsMode(exec, userId, packageName, "TAKE_AUDIO_FOCUS")
                 if (writeAppOpsMode(exec, userId, packageName, "TAKE_AUDIO_FOCUS", "ignore")) {
                     ledger.writtenTakeFocus = "ignore"
                     savePersistedLedger(context, packageName, ledger)
                 }
                 if (manualMuted) {
-                    val beforePlay = readAppOpsMode(exec, userId, packageName, "PLAY_AUDIO")
                     if (writeAppOpsMode(exec, userId, packageName, "PLAY_AUDIO", "ignore")) {
                         ledger.writtenPlayAudio = "ignore"
                         savePersistedLedger(context, packageName, ledger)
                     }
-                    AndroidAgentLogger.test(
-                        "新包静音策略：包=$packageName PLAY_AUDIO $beforePlay→ignore，" +
-                            "TAKE_AUDIO_FOCUS $beforeFocus→ignore",
-                    )
-                } else {
-                    AndroidAgentLogger.test(
-                        "新包有声焦点防护：包=$packageName TAKE_AUDIO_FOCUS $beforeFocus→ignore",
-                    )
                 }
             } catch (_: Throwable) {
-                AndroidAgentLogger.test("新包音频策略异常：包=$packageName")
             } finally {
                 exec.close()
                 done?.countDown()
             }
         }
         if (done != null) {
-            val applied = runCatching { done.await(2_000L, TimeUnit.MILLISECONDS) }.getOrDefault(false)
-            AndroidAgentLogger.test("首包音频策略同步等待：包=$packageName 已落地=$applied")
+            runCatching { done.await(2_000L, TimeUnit.MILLISECONDS) }
         }
     }
 
@@ -1308,10 +1260,7 @@ internal object VirtualDisplayController {
         val context = sessionAppContext ?: return
         val rootAvailable = sessionRootAvailable
         if (!rootAvailable() || !DeviceToolContract.validPackageName(packageName)) return
-        if (synchronized(lock) { mutableSnapshots.value.audioMuted }) {
-            AndroidAgentLogger.test("节能焦点放行跳过：包=$packageName 静音=是")
-            return
-        }
+        if (synchronized(lock) { mutableSnapshots.value.audioMuted }) return
         val userId = DeviceToolContract.appUserId(context)
         audioOpsExecutor.execute {
             val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
@@ -1319,14 +1268,11 @@ internal object VirtualDisplayController {
                 synchronized(lock) { manualAudioPackages.add(packageName) }
                 addTouchedPackage(context, packageName)
                 val ledger = ensureAudioOpLedger(context, exec, userId, packageName)
-                val before = readAppOpsMode(exec, userId, packageName, "TAKE_AUDIO_FOCUS")
                 if (writeAppOpsMode(exec, userId, packageName, "TAKE_AUDIO_FOCUS", "allow")) {
                     ledger.writtenTakeFocus = "allow"
                     savePersistedLedger(context, packageName, ledger)
-                    AndroidAgentLogger.test("节能焦点放行：包=$packageName TAKE_AUDIO_FOCUS $before→allow")
                 }
             } catch (_: Throwable) {
-                AndroidAgentLogger.test("节能焦点放行异常：包=$packageName")
             } finally {
                 exec.close()
             }
@@ -1350,14 +1296,7 @@ internal object VirtualDisplayController {
             manual to auto
         }
         val toRestore = (manualPkgs + audioOpLedger.keys + readTouchedPackages(appContext)).distinct()
-        AndroidAgentLogger.test(
-            "手动音频干预恢复开始：包数=${toRestore.size}，自动焦点防护包数=${autoPkgs.size}，" +
-                "root可用=${rootAvailable()}",
-        )
-        if (!rootAvailable()) {
-            AndroidAgentLogger.test("音频干预恢复跳过：root 不可用，保留持久化账本待下次启动对账")
-            return
-        }
+        if (!rootAvailable()) return
         if (autoPkgs.isNotEmpty()) {
             val autoUserId = DeviceToolContract.appUserId(appContext)
             thread(name = "eta-vd-audio-restore", isDaemon = true) {
@@ -1398,7 +1337,6 @@ internal object VirtualDisplayController {
                     }
                 }
             } catch (_: Throwable) {
-                AndroidAgentLogger.test("音频干预恢复异常：保留持久化账本与名单待下次启动对账")
             } finally {
                 exec.close()
             }
@@ -1419,10 +1357,6 @@ internal object VirtualDisplayController {
             val touched = readTouchedPackages(appContext)
             val packages = (persisted.keys + touched).distinct()
             if (packages.isEmpty()) return@execute
-            AndroidAgentLogger.test(
-                "启动音频对账：账本包数=${persisted.size}，干预名单包数=${touched.size}，" +
-                    "root可用=${rootAvailable()}",
-            )
             if (!rootAvailable()) return@execute
             val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
             val userId = DeviceToolContract.appUserId(appContext)
@@ -1447,10 +1381,8 @@ internal object VirtualDisplayController {
                         removePersistedLedger(appContext, pkg)
                         removeTouchedPackage(appContext, pkg)
                     }
-                    AndroidAgentLogger.test("启动音频对账：包=$pkg 处理完成，待恢复=$stillPending")
                 }
             } catch (_: Throwable) {
-                AndroidAgentLogger.test("启动音频对账异常：保留账本与名单待下次重试")
             } finally {
                 exec.close()
             }
@@ -1467,10 +1399,6 @@ internal object VirtualDisplayController {
         val focus = readAppOpsMode(exec, userId, packageName, "TAKE_AUDIO_FOCUS")
         if (play == "ignore") writeAppOpsMode(exec, userId, packageName, "PLAY_AUDIO", "default")
         if (focus == "ignore") writeAppOpsMode(exec, userId, packageName, "TAKE_AUDIO_FOCUS", "default")
-        AndroidAgentLogger.test(
-            "干预名单残留复查：包=$packageName PLAY_AUDIO=$play TAKE_AUDIO_FOCUS=$focus " +
-                "已纠偏=${play == "ignore" || focus == "ignore"}",
-        )
     }
 
     private fun ensureAudioOpLedger(
@@ -1486,7 +1414,6 @@ internal object VirtualDisplayController {
         if (persisted != null) {
             restorePackageAppOps(exec, userId, packageName, persisted, restoreFocus = true)
             removePersistedLedger(context, packageName)
-            AndroidAgentLogger.test("启动音频对账：包=$packageName 首次介入前已清理残留")
         }
         val fresh = AudioOpOverride(
             originalPlayAudio = readAppOpsMode(exec, userId, packageName, "PLAY_AUDIO") ?: "default",
@@ -1532,15 +1459,7 @@ internal object VirtualDisplayController {
             "cmd appops set --user $userId ${DeviceToolContract.quote(packageName)} $op $mode",
             timeoutMillis = 3_000L,
         )
-        val effective = result.ok && readAppOpsMode(exec, userId, packageName, op) == mode
-        if (!effective) {
-            AndroidAgentLogger.test(
-                "appops 写入未生效：包=$packageName 操作=$op 目标=$mode " +
-                    "实测=${readAppOpsMode(exec, userId, packageName, op)} " +
-                    "退出码=${result.exitCode} 超时=${result.timedOut}",
-            )
-        }
-        return effective
+        return result.ok && readAppOpsMode(exec, userId, packageName, op) == mode
     }
 
     /**
@@ -1563,14 +1482,8 @@ internal object VirtualDisplayController {
             if (current == writtenPlay) {
                 if (writeAppOpsMode(exec, userId, packageName, "PLAY_AUDIO", ledger.originalPlayAudio)) {
                     ledger.writtenPlayAudio = null
-                    AndroidAgentLogger.test(
-                        "恢复 PLAY_AUDIO：包=$packageName $writtenPlay→${ledger.originalPlayAudio}",
-                    )
                 }
             } else {
-                AndroidAgentLogger.test(
-                    "恢复跳过 PLAY_AUDIO：包=$packageName 当前=$current 与我方写入=$writtenPlay 不一致",
-                )
                 ledger.writtenPlayAudio = null
             }
         }
@@ -1581,15 +1494,8 @@ internal object VirtualDisplayController {
             if (current == writtenFocus) {
                 if (writeAppOpsMode(exec, userId, packageName, "TAKE_AUDIO_FOCUS", targetFocus)) {
                     ledger.writtenTakeFocus = if (restoreFocus) null else targetFocus
-                    AndroidAgentLogger.test(
-                        "恢复 TAKE_AUDIO_FOCUS：包=$packageName $writtenFocus→$targetFocus " +
-                            "回主屏=${restoreFocus}",
-                    )
                 }
             } else {
-                AndroidAgentLogger.test(
-                    "恢复跳过 TAKE_AUDIO_FOCUS：包=$packageName 当前=$current 与我方写入=$writtenFocus 不一致",
-                )
                 ledger.writtenTakeFocus = null
             }
         }
