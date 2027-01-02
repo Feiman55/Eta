@@ -107,6 +107,7 @@ internal class AgentLocalTools(
     browserSession: AgentBrowserSession? = null,
     browserSessionProvider: (() -> AgentBrowserSession)? = null,
     terminalExecutionContextOverride: TerminalExecutionContext? = null,
+    conversationId: String? = null,
 ) : AgentModelClient.ToolExecutor, AutoCloseable {
 
     private val closed = AtomicBoolean(false)
@@ -156,6 +157,7 @@ internal class AgentLocalTools(
             rootAvailable = rootAvailable,
         ),
         linuxSharedMountsProvider = { SharedFolderMounts.current() },
+        conversationId = conversationId,
     )
     private val guiTools = GuiInteractionTools(
         context = context,
@@ -479,7 +481,7 @@ internal class AgentLocalTools(
     }
 
     private fun memoryWrite(args: JSONObject): String = try {
-        val revision = args.getString("revision")
+        val revision = args.optString("revision").trim().ifBlank { AgentMemoryRepository.snapshot().revision }
         val mutation = when (args.getString("mode")) {
             "replace_range" -> AgentMemoryMutation.ReplaceRange(
                 revision = revision,
