@@ -51,6 +51,7 @@ internal object MacroRecordFab {
     private var dragging = false
     private var moved = false
     private var longPressed = false
+    private var lastBgRecording: Boolean? = null
     private var downX = 0f
     private var downY = 0f
     private var downLpX = 0
@@ -194,12 +195,16 @@ internal object MacroRecordFab {
     private fun render(isRecording: Boolean, steps: Int) {
         fabView?.apply {
             text = if (isRecording) steps.toString() else "录"
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(
-                    if (isRecording) Color.argb(235, 190, 60, 60)
-                    else Color.argb(220, 60, 130, 200),
-                )
+            // 仅在录制状态切换时重建背景，步数变化只改文字，避免每步无谓重绘。
+            if (lastBgRecording != isRecording) {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(
+                        if (isRecording) Color.argb(235, 190, 60, 60)
+                        else Color.argb(220, 60, 130, 200),
+                    )
+                }
+                lastBgRecording = isRecording
             }
         }
     }
@@ -339,6 +344,7 @@ internal object MacroRecordFab {
         dragging = false
         moved = false
         longPressed = false
+        lastBgRecording = null
         MacroStore.setRecordFabShown(false)
     }
 }

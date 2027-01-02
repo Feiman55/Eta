@@ -351,7 +351,6 @@ internal object MacroRecorder {
             }
             mainHandler.post {
                 setTouchPassthrough(env, passthrough = false, index = index)
-                MacroRecordFab.raise()
                 // 等窗口恢复可触摸生效后，再放开队列处理下一笔。
                 mainHandler.postDelayed({
                     forwarding = false
