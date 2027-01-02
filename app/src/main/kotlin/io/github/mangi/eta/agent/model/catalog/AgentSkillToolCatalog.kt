@@ -203,6 +203,7 @@ internal object AgentSkillToolCatalog {
                     )
                     .put("required", JSONArray().put("repository").put("paths")),
             ),
+            )
             .put(
                 AgentToolSchema.function(
                     name = "skills_save",
@@ -237,6 +238,5 @@ internal object AgentSkillToolCatalog {
                         .put("required", JSONArray().put("markdown")),
                 ),
             )
-        )
     }
 }
