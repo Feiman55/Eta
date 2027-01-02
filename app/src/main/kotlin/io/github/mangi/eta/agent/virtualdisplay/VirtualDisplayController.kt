@@ -1167,9 +1167,9 @@ internal object VirtualDisplayController {
         if (!rootAvailable() || !DeviceToolContract.validPackageName(packageName)) return
         val added = synchronized(lock) { mutedPackages.add(packageName) }
         if (!added) return
-        val mutePlayAudio = synchronized(lock) {
+        val mutePlayAudio = manualAudioMuted && synchronized(lock) {
             val snap = mutableSnapshots.value
-            snap.active && snap.manualSession && snap.audioMuted
+            snap.active && snap.manualSession
         }
         val userId = DeviceToolContract.appUserId(context)
         audioOpsExecutor.execute {
